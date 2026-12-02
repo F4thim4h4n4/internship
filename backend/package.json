@@ -6,7 +6,9 @@
   "scripts": {
     "test": "node --test tests/*.test.js",
     "seed:roles": "node seed/seedRoles.js",
-    "seed:admin": "node seed/seedAdmin.js"
+    "seed:permissions": "node seed/seedPermissions.js",
+    "seed:admin": "node seed/seedAdmin.js",
+    "db:init": "node seed/initDatabase.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

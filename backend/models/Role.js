@@ -4,21 +4,22 @@
  * @file backend/models/Role.js
  * @description Mongoose schema and model for the SmartCity `roles` collection.
  *
- * Task: TASK-DB-002 - Role Schema
- * Module: Database
+ * Task: TASK-DB-002 (Role Schema) integrated with TASK-DB-003 (Permission ObjectId References)
+ * Module: Database Architecture / RBAC
  * Dependency: TASK-DB-001 (User Schema integration)
  *
  * Architecture alignment:
- *  - Reference: docs/architecture/database/SmartCity_DB_Architecture_v4.0_AI_Extension_Updated.md (Section 2, 5)
- *  - Security Reference: docs/architecture/security/Security_Access_Control_Architecture_Document.md (Section 3, 4)
+ *  - Reference: docs/architecture/database/SmartCity_DB_Architecture_v4.0_AI_Extension_Updated.md (Sections 2, 5, 15)
+ *  - Security Reference: docs/architecture/security/Security_Access_Control_Architecture_Document.md (Sections 3, 4)
  *
  * Design & Security Principles:
- *  1. Strict Validation: Required role names and codes, string length limits, non-empty permissions.
+ *  1. Strict Validation: Required role names and codes, string length limits, deduplicated Permission references.
  *  2. Normalization: Standardized uppercase role codes (e.g. 'CITIZEN', 'ADMIN') and trimmed strings.
  *  3. Unique Constraints: Database-level unique indexes on `name` and `code` preventing duplicate registration.
- *  4. Data Integrity: Error middleware handles MongoDB E11000 duplicate keys with descriptive messages.
- *  5. Relational Support: Directly referenced by `User.role` (ObjectId ref: 'Role').
- *  6. Hot-Reload Safe: Guarded model compilation avoiding Mongoose overwrite errors.
+ *  4. Relational RBAC: `permissions` references `Permission` documents (`ObjectId` ref: 'Permission').
+ *  5. Safe Migration Support: Preserves unmapped legacy TASK-DB-002 string permissions in `legacyPermissions` if migrated.
+ *  6. Data Integrity: Error middleware handles MongoDB E11000 duplicate keys with descriptive messages.
+ *  7. Hot-Reload Safe: Guarded model compilation avoiding Mongoose overwrite errors.
  */
 
 const mongoose = require('mongoose');
@@ -27,9 +28,6 @@ const { ROLE_CODES, STANDARD_ROLES } = require('./roles.constants');
 
 // Pattern for normalized uppercase alphanumeric role codes (e.g. MUNICIPAL_STAFF, ADMIN)
 const ROLE_CODE_REGEX = /^[A-Z0-9_]+$/;
-
-// Pattern for permission identifiers (e.g. '*', 'users:read', 'complaints:update:assigned')
-const PERMISSION_REGEX = /^[a-zA-Z0-9_*:-]+$/;
 
 const roleSchema = new Schema(
   {
@@ -68,17 +66,38 @@ const roleSchema = new Schema(
     permissions: {
       type: [
         {
-          type: String,
-          trim: true,
-          validate: {
-            validator: function (p) {
-              return typeof p === 'string' && p.trim().length > 0 && PERMISSION_REGEX.test(p);
-            },
-            message: (props) => `"${props.value}" is not a valid permission identifier format.`,
-          },
+          type: Schema.Types.ObjectId,
+          ref: 'Permission',
         },
       ],
       default: [],
+      validate: {
+        validator: function (arr) {
+          if (!Array.isArray(arr)) {
+            return false;
+          }
+          const seen = new Set();
+          for (const item of arr) {
+            if (!item || !mongoose.Types.ObjectId.isValid(item)) {
+              return false;
+            }
+            const idStr = item.toString();
+            if (seen.has(idStr)) {
+              return false;
+            }
+            seen.add(idStr);
+          }
+          return true;
+        },
+        message: 'Role permissions must contain unique, valid Permission ObjectId references.',
+      },
+    },
+
+    // Optional audit archive for custom TASK-DB-002 string permissions preserved during migration
+    legacyPermissions: {
+      type: [String],
+      select: false,
+      default: undefined,
     },
 
     isActive: {
@@ -106,28 +125,92 @@ roleSchema.pre('validate', function () {
 // ── Methods & Statics ─────────────────────────────────────────────────────────
 
 /**
- * Checks whether this role has a specific permission or wildcard superuser grant.
- * @param {string} permission - The permission identifier to test (e.g. 'users:read')
+ * Checks whether this active role grants a specific active permission.
+ * Supports populated Permission documents (checking `permissionName` and `isActive`),
+ * or direct Permission ObjectId comparisons when unpopulated.
+ *
+ * @param {string|mongoose.Types.ObjectId} permissionIdentifier - Permission name (e.g. 'complaints.read') or ObjectId
  * @returns {boolean}
  */
-roleSchema.methods.hasPermission = function (permission) {
+roleSchema.methods.hasPermission = function (permissionIdentifier) {
+  if (!this.isActive || !permissionIdentifier) {
+    return false;
+  }
+
   if (!Array.isArray(this.permissions) || this.permissions.length === 0) {
     return false;
   }
-  // Superuser wildcard grants all permissions
-  if (this.permissions.includes('*')) {
-    return true;
+
+  const target = permissionIdentifier.toString().trim().toLowerCase();
+
+  return this.permissions.some((entry) => {
+    if (!entry) {
+      return false;
+    }
+
+    // Populated Permission document
+    if (typeof entry === 'object' && entry.permissionName) {
+      if (entry.isActive === false) {
+        return false;
+      }
+      return entry.permissionName.toLowerCase() === target;
+    }
+
+    // Unpopulated ObjectId comparison
+    return entry.toString().toLowerCase() === target;
+  });
+};
+
+/**
+ * Validates that all provided permission ObjectIds exist in the `permissions` collection
+ * and are currently active. Prevents nonexistent or inactive permission references.
+ *
+ * @param {Array<mongoose.Types.ObjectId|string>} permissionIds
+ * @param {mongoose.Model} [PermissionModel]
+ * @returns {Promise<{ valid: boolean, validIds: Array<mongoose.Types.ObjectId>, missingIds: Array<string>, inactiveIds: Array<string> }>}
+ */
+roleSchema.statics.validatePermissionReferences = async function (permissionIds, PermissionModel) {
+  if (!Array.isArray(permissionIds)) {
+    throw new Error('permissionIds must be an array.');
   }
-  // Exact match
-  if (this.permissions.includes(permission)) {
-    return true;
+
+  const Permission = PermissionModel || mongoose.models.Permission || require('./Permission');
+  const uniqueIdStrings = [...new Set(permissionIds.map((id) => id.toString()))];
+
+  for (const idStr of uniqueIdStrings) {
+    if (!mongoose.Types.ObjectId.isValid(idStr)) {
+      throw new Error(`Invalid Permission ObjectId: "${idStr}".`);
+    }
   }
-  // Scoped wildcard match (e.g. 'users:*' matches 'users:read')
-  const [resource] = permission.split(':');
-  if (resource && this.permissions.includes(`${resource}:*`)) {
-    return true;
+
+  if (uniqueIdStrings.length === 0) {
+    return { valid: true, validIds: [], missingIds: [], inactiveIds: [] };
   }
-  return false;
+
+  const docs = await Permission.find({ _id: { $in: uniqueIdStrings } }).lean();
+  const docById = new Map(docs.map((d) => [d._id.toString(), d]));
+
+  const missingIds = [];
+  const inactiveIds = [];
+  const validIds = [];
+
+  for (const idStr of uniqueIdStrings) {
+    const doc = docById.get(idStr);
+    if (!doc) {
+      missingIds.push(idStr);
+    } else if (doc.isActive === false) {
+      inactiveIds.push(idStr);
+    } else {
+      validIds.push(doc._id);
+    }
+  }
+
+  return {
+    valid: missingIds.length === 0 && inactiveIds.length === 0,
+    validIds,
+    missingIds,
+    inactiveIds,
+  };
 };
 
 // ── Duplicate Key Error Handling (MongoDB E11000) ─────────────────────────────
@@ -152,4 +235,3 @@ Role.ROLE_CODES = ROLE_CODES;
 Role.STANDARD_ROLES = STANDARD_ROLES;
 
 module.exports = Role;
-

@@ -33,11 +33,14 @@ describe('TASK-DB-002: Role Schema & Predefined Roles Suite', () => {
 
   // ── 1. Successfully creating a valid role ──────────────────────────────────
   it('1. Successfully creates a role instance with valid data and passes validation', async () => {
+    const perm1 = new mongoose.Types.ObjectId();
+    const perm2 = new mongoose.Types.ObjectId();
+
     const validRole = new Role({
       name: 'Field Inspector',
       code: 'FIELD_INSPECTOR',
       description: 'Field officer performing site investigations and reporting',
-      permissions: ['complaints:read:assigned', 'complaints:update:assigned'],
+      permissions: [perm1, perm2],
       isActive: true,
     });
 
@@ -62,7 +65,6 @@ describe('TASK-DB-002: Role Schema & Predefined Roles Suite', () => {
       assert.ok(roleDoc.name.length >= 2, 'Role name length check');
       assert.ok(roleDoc.code.length >= 2, 'Role code length check');
       assert.ok(Array.isArray(roleDoc.permissions), 'Permissions must be an array');
-      assert.ok(roleDoc.permissions.length > 0, 'Standard roles must specify permissions');
     }
 
     // Verify presence of core expected roles
@@ -181,56 +183,71 @@ describe('TASK-DB-002: Role Schema & Predefined Roles Suite', () => {
     }
   });
 
-  // ── 6. Validating permission formats ───────────────────────────────────────
-  it('6. Validates permission identifier formats and permission checking method', async () => {
-    // Rejects empty string in permissions array
-    const emptyPermissionRole = new Role({
-      name: 'Empty Perm Role',
-      code: 'EMPTY_PERM',
-      permissions: ['users:read', '   '],
+  // ── 6. Validating permission references ────────────────────────────────────
+  it('6. Validates permission ObjectId references, rejects duplicates, and checks hasPermission()', async () => {
+    // Rejects invalid ObjectId string in permissions array
+    const invalidPermRefRole = new Role({
+      name: 'Invalid Perm Ref Role',
+      code: 'INVALID_PERM_REF',
+      permissions: ['not-an-object-id'],
     });
     await assert.rejects(
       async () => {
-        await emptyPermissionRole.validate();
+        await invalidPermRefRole.validate();
       },
       (err) => {
-        assert.ok(err.errors['permissions.1'], 'Empty permission element must fail validation');
+        assert.ok(err.errors['permissions.0'] || err.errors.permissions, 'Non-ObjectId permission element must fail validation');
         return true;
       }
     );
 
-    // Rejects invalid characters in permission string
-    const invalidPermChar = new Role({
-      name: 'Bad Perm Role',
-      code: 'BAD_PERM',
-      permissions: ['valid:permission', 'invalid permission with spaces!'],
+    // Rejects duplicate Permission ObjectIds in role
+    const dupId = new mongoose.Types.ObjectId();
+    const duplicatePermRole = new Role({
+      name: 'Duplicate Perm Role',
+      code: 'DUP_PERM_ROLE',
+      permissions: [dupId, dupId],
     });
     await assert.rejects(
       async () => {
-        await invalidPermChar.validate();
+        await duplicatePermRole.validate();
       },
       (err) => {
-        assert.ok(err.errors['permissions.1'], 'Malformed permission format must fail validation');
+        assert.ok(err.errors.permissions, 'Duplicate permission ObjectId must fail validation');
+        assert.match(err.errors.permissions.message, /unique, valid Permission ObjectId/);
         return true;
       }
     );
 
-    // Tests hasPermission method
-    const adminRole = new Role({
+    // Tests hasPermission with unpopulated ObjectIds and populated Permission docs
+    const permIdA = new mongoose.Types.ObjectId();
+    const permIdB = new mongoose.Types.ObjectId();
+    const unpopulatedRole = new Role({
+      name: 'Unpopulated Test',
+      code: 'UNPOPULATED_TEST',
+      permissions: [permIdA],
+    });
+    assert.equal(unpopulatedRole.hasPermission(permIdA), true);
+    assert.equal(unpopulatedRole.hasPermission(permIdB), false);
+
+    // Simulate populated Permission documents
+    const populatedRole = new Role({
       name: 'Admin Test',
       code: 'ADMIN_TEST',
-      permissions: ['users:*', 'complaints:read'],
+      permissions: [],
     });
-    assert.equal(adminRole.hasPermission('complaints:read'), true, 'Exact match should return true');
-    assert.equal(adminRole.hasPermission('users:create'), true, 'Scoped wildcard users:* should match users:create');
-    assert.equal(adminRole.hasPermission('billing:pay'), false, 'Non-granted permission should return false');
-
-    const superAdminRole = new Role({
-      name: 'Super Admin Test',
-      code: 'SUPER_ADMIN_TEST',
-      permissions: ['*'],
-    });
-    assert.equal(superAdminRole.hasPermission('any:system:action'), true, 'Super admin wildcard * matches everything');
+    populatedRole.set('permissions', [
+      { _id: permIdA, permissionName: 'complaints.read', isActive: true },
+      { _id: permIdB, permissionName: 'users.manage', isActive: false },
+    ], { strict: false });
+    // Directly assign populated array on document instance for unit verification
+    populatedRole._doc.permissions = [
+      { _id: permIdA, permissionName: 'complaints.read', isActive: true },
+      { _id: permIdB, permissionName: 'users.manage', isActive: false },
+    ];
+    assert.equal(populatedRole.hasPermission('complaints.read'), true, 'Active populated permission should match');
+    assert.equal(populatedRole.hasPermission('users.manage'), false, 'Inactive permission must not be granted');
+    assert.equal(populatedRole.hasPermission('billing.pay'), false, 'Unassigned permission should return false');
   });
 
   // ── 7. Checking default isActive value ─────────────────────────────────────
@@ -318,7 +335,10 @@ describe('TASK-DB-002: Role Schema & Predefined Roles Suite', () => {
     });
 
     it('14. Preserves existing custom roles and permissions without destructive overwrites', async () => {
-      const customPermissions = ['custom:municipal:override', 'special:dispatch'];
+      const customPermissions = [
+        new mongoose.Types.ObjectId(),
+        new mongoose.Types.ObjectId(),
+      ];
       const mockExistingRole = {
         _id: new mongoose.Types.ObjectId(),
         name: 'Municipal Staff',

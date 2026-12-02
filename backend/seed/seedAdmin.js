@@ -59,7 +59,7 @@ async function resolveAdminRole(connection) {
       name: 'Administrator',
       code: 'ADMIN',
       description: 'System Administrator with full municipal access',
-      permissions: ['*'],
+      permissions: [],
       isActive: true,
       createdAt: now,
       updatedAt: now,
