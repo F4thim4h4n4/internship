@@ -1479,3 +1479,93 @@ New AI collections:
 | File uploads and downloadable documents | Partial: `files` existed but frontend-specific roles were not documented. | Extended `files` with file role, owner, related entity, storage key, MIME type, checksum, public access, and indexes. | Complaint attachments, proof photos, receipts, report exports, directory downloads, and profile photos need common metadata and access control. | Frontend Complaint, Resolution, Directory, Reports, and Profile workflows; SRS Database/API sections. |
 
 Final assessment: with the additions in this v4.0 corrected version, the MongoDB architecture supports the AI architecture, frontend architecture, and SRS requirements for Gemini chatbot, RAG, ticketing, file tracking, public directories, complaint workflows, staff worklists, face attendance, liveness, consent, fallback, audit, error handling, security, retention, notification, reporting, settings, and human review while preserving existing collections and backward compatibility.
+
+## 15. RBAC Permissions Collection & Authorization Architecture (TASK-DB-003)
+
+### Collection: `permissions`
+
+Purpose: Stores centralized, granular RBAC permissions governing municipal modules and API routes, referenced by `roles.permissions`.
+
+```javascript
+{
+  _id: ObjectId,
+  permissionName: String,     // Unique lowercase "<resource>.<action>", e.g. "complaints.read"
+  description: String,
+  resource: String,           // Normalized resource key, e.g. "complaints"
+  resourcePath: String,       // Route path starting with "/", e.g. "/api/complaints"
+  module: String,             // Municipal module name
+  actions: {
+    create: Boolean,
+    read: Boolean,
+    update: Boolean,
+    delete: Boolean
+  },
+  isActive: Boolean,          // Default: true
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+Indexes:
+
+```javascript
+db.permissions.createIndex({ permissionName: 1 }, { unique: true })
+db.permissions.createIndex({ module: 1, isActive: 1 })
+db.permissions.createIndex({ resource: 1, isActive: 1 })
+```
+
+### Permission Naming & CRUD Action Conventions
+
+- Identifiers strictly follow lowercase `<resource>.<action>` notation matching `/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/` (e.g., `complaints.create`, `complaints.read`, `complaints.update`, `attendance.read`, `attendance.mark`, `users.manage`, `roles.manage`, `permissions.manage`).
+- `actions` accepts only strict boolean values for `create`, `read`, `update`, and `delete`; arbitrary action keys or non-boolean CRUD values are rejected at validation time.
+
+### Baseline System Modules & Permissions (`backend/config/permissions.js`)
+
+| Module | Permission Identifiers |
+| --- | --- |
+| Citizen Assistance | `citizen_services.read`, `complaints.track`, `feedback.create`, `feedback.read`, `file_tracking.track` |
+| Complaint Management | `complaints.create`, `complaints.read`, `complaints.update`, `complaints.assign`, `complaints.delete` |
+| Municipal File Tracking | `file_tracking.create`, `file_tracking.read`, `file_tracking.update`, `file_tracking.assign` |
+| Staff Management | `staff.read`, `staff.create`, `staff.update`, `staff.manage` |
+| Smart Attendance Management | `attendance.mark`, `attendance.read_own`, `attendance.read`, `attendance.manage`, `attendance.reports` |
+| User Management | `users.read`, `users.create`, `users.update`, `users.manage` |
+| Role and Permission Management | `roles.read`, `roles.create`, `roles.update`, `roles.manage`, `permissions.read`, `permissions.manage` |
+| Admin Dashboard | `admin_dashboard.read`, `admin_dashboard.stats`, `system_settings.manage` |
+
+### Role-to-Permission Relationship & Migration from TASK-DB-002
+
+- **Schema Relationship**: `roles.permissions` is an array of unique `ObjectId` references (`ref: 'Permission'`) implementing `ROLES }o--o{ PERMISSIONS : grants`.
+- **Role Boundaries (`backend/config/rolePermissions.js`)**:
+  - `CITIZEN`: Receives citizen-facing permissions only (`citizen_services.read`, `complaints.create`, `complaints.read`, `complaints.track`, `feedback.create`, `feedback.read`, `file_tracking.track`).
+  - `MUNICIPAL_STAFF`: Receives staff operational permissions (assigned complaint handling, file tracking updates, personal attendance marking/viewing).
+  - `DEPARTMENT_OFFICER`: Receives staff permissions plus departmental assignment, staff viewing, and department attendance reporting.
+  - `ADMIN` and `SUPER_ADMIN`: Receive administrative permissions across modules.
+- **Safe Migration (`backend/seed/migrateRolePermissions.js`)**:
+  - Reads raw `roles` documents bypassing Mongoose `ObjectId` casting on legacy TASK-DB-002 string arrays.
+  - Translates known legacy strings (e.g., `complaints:create`, `attendance:mark`) via `LEGACY_PERMISSION_BRIDGE` to active `Permission` `ObjectId`s.
+  - Preserves unmapped custom string permissions in `roles.legacyPermissions` (`select: false`) without data loss.
+
+### Seeding & Database Initialization Sequence
+
+1. Connect to MongoDB (`MONGODB_URI`).
+2. Seed standard roles (`backend/seed/seedRoles.js`).
+3. Seed baseline permissions via idempotent `findOneAndUpdate` + `upsert: true` keyed on `permissionName` (`backend/seed/seedPermissions.js`), preserving custom permissions.
+4. Run non-destructive legacy role-permission migration (`backend/seed/migrateRolePermissions.js`).
+5. Map baseline `Permission` `ObjectId`s onto standard roles (`mapPermissionsToRoles`), validating active references and preventing duplicates.
+6. Orchestrated safely via `backend/seed/initDatabase.js` with an in-process single-run guard.
+
+### Route-to-Permission Mapping & Authorization Middleware
+
+- **Route Mapping (`backend/config/routePermissions.js`)**: Centralizes HTTP method + API route path to `permissionName` lookups (e.g., `GET /api/complaints -> complaints.read`, `POST /api/complaints -> complaints.create`, `POST /api/attendance/mark -> attendance.mark`, `GET /api/users -> users.read`, `GET /api/roles -> roles.read`, `GET /api/permissions -> permissions.read`).
+- **Middleware (`backend/middleware/authorizePermission.js`)**:
+  - Returns `401 Unauthorized` when `req.user` is missing.
+  - Resolves and populates the user's assigned `Role` from MongoDB (never trusting client headers or body fields).
+  - Verifies both `role.isActive === true` and matched `permission.isActive === true`.
+  - Returns `403 Forbidden` when the role/permission is missing, inactive, or lacks the required grant.
+
+### Integrity Validations
+
+- Unique index on `permissions.permissionName` and `roles.name` / `roles.code` with `E11000` duplicate-key error middleware.
+- Duplicate `Permission` `ObjectId` references inside a single `Role.permissions` array are rejected at validation time.
+- `Role.validatePermissionReferences()` verifies referenced `Permission` documents exist and are active before persistence.
+
