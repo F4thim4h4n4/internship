@@ -24,6 +24,7 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 const { seedRoles } = require('./seedRoles');
 const { seedPermissions, mapPermissionsToRoles } = require('./seedPermissions');
 const { migrateRolePermissions } = require('./migrateRolePermissions');
+const { seedDepartments } = require('./departmentSeeder');
 
 let activeInitPromise = null;
 let initializedOnce = false;
@@ -60,6 +61,8 @@ async function initializeDatabase(options = {}) {
       (options.runners && options.runners.migrateRolePermissions) || migrateRolePermissions;
     const runMapPermissions =
       (options.runners && options.runners.mapPermissionsToRoles) || mapPermissionsToRoles;
+    const runSeedDepartments =
+      (options.runners && options.runners.seedDepartments) || seedDepartments;
 
     let connectedHere = false;
     if (!options.existingConnection && mongoose.connection.readyState !== 1) {
@@ -73,6 +76,7 @@ async function initializeDatabase(options = {}) {
       const permissionsSummary = await runSeedPermissions({ existingConnection: true });
       const migrationSummary = await runMigrateRoles();
       const mappingSummary = await runMapPermissions();
+      const departmentsSummary = await runSeedDepartments({ existingConnection: true });
 
       initializedOnce = true;
       return {
@@ -81,6 +85,7 @@ async function initializeDatabase(options = {}) {
         permissionsSummary,
         migrationSummary,
         mappingSummary,
+        departmentsSummary,
       };
     } finally {
       if ((connectedHere || options.disconnectAfter) && mongoose.connection.readyState === 1) {

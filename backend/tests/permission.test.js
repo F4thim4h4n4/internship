@@ -685,7 +685,7 @@ describe('TASK-DB-003: Permissions Schema, Mapping, Seeding & RBAC Middleware Su
       assert.equal(secondRun.skipped, 1);
     });
 
-    it('17b. initializeDatabase executes roles -> permissions -> migration -> mapping in order and guards repeat calls', async () => {
+    it('17b. initializeDatabase executes roles -> permissions -> migration -> mapping -> departments in order and guards repeat calls', async () => {
       resetInitializationState();
       const callOrder = [];
 
@@ -708,11 +708,15 @@ describe('TASK-DB-003: Permissions Schema, Mapping, Seeding & RBAC Middleware Su
             callOrder.push('map');
             return { rolesUpdated: 5 };
           },
+          seedDepartments: async () => {
+            callOrder.push('departments');
+            return { created: 6 };
+          },
         },
       });
 
       assert.equal(result1.skipped, false);
-      assert.deepEqual(callOrder, ['roles', 'permissions', 'migrate', 'map']);
+      assert.deepEqual(callOrder, ['roles', 'permissions', 'migrate', 'map', 'departments']);
 
       const result2 = await initializeDatabase({
         existingConnection: true,
@@ -721,7 +725,7 @@ describe('TASK-DB-003: Permissions Schema, Mapping, Seeding & RBAC Middleware Su
         },
       });
       assert.equal(result2.skipped, true);
-      assert.equal(callOrder.length, 4);
+      assert.equal(callOrder.length, 5);
       resetInitializationState();
     });
 

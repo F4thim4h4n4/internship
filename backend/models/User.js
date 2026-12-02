@@ -71,6 +71,14 @@ const userSchema = new Schema(
       index: true,
     },
 
+    // Optional department assignment for staff users (TASK-DB-004); null for citizens
+    department: {
+      type: Schema.Types.ObjectId,
+      ref: 'Department',
+      default: null,
+      index: true,
+    },
+
     isActive: {
       type: Boolean,
       default: true,
@@ -152,6 +160,17 @@ userSchema.virtual('role_id')
   })
   .set(function (value) {
     this.role = value;
+  });
+
+/**
+ * Virtual `department_id` alias for seamless compatibility with both `department` and `department_id`.
+ */
+userSchema.virtual('department_id')
+  .get(function () {
+    return this.department;
+  })
+  .set(function (value) {
+    this.department = value;
   });
 
 /**

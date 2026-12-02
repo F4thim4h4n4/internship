@@ -1187,6 +1187,8 @@ erDiagram
     ROLES }o--o{ PERMISSIONS : grants
     DEPARTMENTS ||--o{ DEPARTMENT_MEMBERS : contains
     DEPARTMENTS }o--|| USERS : headed_by
+    DEPARTMENTS }o--o{ USERS : assigns_staff
+    DEPARTMENTS |o--o{ USERS : primary_department
 
     USERS ||--o{ COMPLAINTS : submits
     WARDS ||--o{ COMPLAINTS : receives
@@ -1568,4 +1570,61 @@ db.permissions.createIndex({ resource: 1, isActive: 1 })
 - Unique index on `permissions.permissionName` and `roles.name` / `roles.code` with `E11000` duplicate-key error middleware.
 - Duplicate `Permission` `ObjectId` references inside a single `Role.permissions` array are rejected at validation time.
 - `Role.validatePermissionReferences()` verifies referenced `Permission` documents exist and are active before persistence.
+
+## 16. Department Schema and Employee Mapping (TASK-DB-004)
+
+### Collection: `departments`
+
+Purpose: Maintains municipal department definitions, assigned department leads, staff member allocations, and operational active status.
+
+```javascript
+{
+  _id: ObjectId,
+  departmentName: String,     // Required, trimmed, case-insensitive unique
+  departmentCode: String,     // Required, trimmed, uppercase, unique (e.g. "HEALTH")
+  description: String,
+  departmentLead: ObjectId,   // Optional ref -> users (active eligible staff user)
+  staffMembers: [ObjectId],   // Array of unique refs -> users (active eligible staff users)
+  isActive: Boolean,          // Default: true
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### User-to-Department Relationship (`users.department`)
+
+- `users.department`: Optional `ObjectId` reference (`ref: 'Department'`, `default: null`, indexed) with virtual `department_id` alias.
+- Remains `null` for citizens and unassigned users; synchronized automatically when staff are added/removed or assigned as department lead via `Department` instance methods (using MongoDB transactions where supported).
+- Existing user documents remain backward-compatible without requiring destructive backfills.
+
+### Validation Rules
+
+- `departmentName`: Required, trimmed, 2–120 chars; case-insensitive uniqueness enforced via collation `{ locale: 'en', strength: 2 }`.
+- `departmentCode`: Required, trimmed, uppercase, 2–40 chars matching `/^[A-Z][A-Z0-9_]*$/`.
+- `departmentLead` & `staffMembers`: Must reference existing, active `User` documents with `employment_status === 'active'` and an eligible staff role (`MUNICIPAL_STAFF`, `DEPARTMENT_OFFICER`, `ADMIN`, `ADMINISTRATOR`, `STAFF`); citizens are strictly rejected.
+- `staffMembers`: Duplicate `User` `ObjectId` references are rejected.
+- Inactive departments (`isActive: false`) cannot receive new staff assignments or department lead assignments.
+- MongoDB `E11000` duplicate-key errors on `departmentName` and `departmentCode` are caught and transformed cleanly.
+
+### Query Middleware & Helper Methods (`backend/models/Department.js`)
+
+- **Query Middleware**: `find`, `findOne`, and `countDocuments` automatically filter `{ isActive: true }` unless `isActive` is explicitly specified or `{ includeInactive: true }` is passed in query options.
+- **Static Helpers**: `findActiveDepartments()`, `findByDepartmentCode(code)`, `findDepartmentWithStaff(id)`, `findDepartmentWithLead(id)`, `findDepartmentsByStaff(userId)`, and `validateEligibleStaffUser(userId)`.
+- **Instance Helpers**: `addStaff(userId)`, `removeStaff(userId)`, and `assignDepartmentLead(userId)`.
+
+### Indexing Strategy
+
+```javascript
+db.departments.createIndex({ departmentCode: 1 }, { unique: true })
+db.departments.createIndex({ departmentName: 1 }, { unique: true, collation: { locale: 'en', strength: 2 }, name: 'idx_department_name_unique_ci' })
+db.departments.createIndex({ departmentLead: 1 }, { sparse: true })
+db.departments.createIndex({ staffMembers: 1 })
+db.departments.createIndex({ isActive: 1 })
+db.departments.createIndex({ isActive: 1, departmentCode: 1 })
+```
+
+### Primary Municipal Departments Seed (`backend/seed/departmentSeeder.js`)
+
+Idempotently upserts 6 baseline departments keyed on `departmentCode` via `findOneAndUpdate` + `$setOnInsert` (`ADMIN`, `HEALTH`, `ENGINEERING`, `REVENUE`, `SANITATION`, `PUBLIC_WORKS`) while preserving existing leads, staff allocations, and custom fields.
+
 
