@@ -1,0 +1,49 @@
+# Render Blueprint Configuration - Smart Municipal Assistance System (MVP)
+# Reference: docs/02-System-Architecture/Render_Vercel_MVP_Launch_Readiness_Report_v1.0.md
+# Note: Secret values (MONGODB_URI, JWT_SECRET, GEMINI_API_KEY, SMTP_PASSWORD) MUST be
+# configured in the Render Dashboard Environment Groups with `sync: false` and never committed.
+
+services:
+  - type: web
+    name: kottakkal-backend-api
+    runtime: node
+    region: singapore
+    plan: starter
+    rootDir: backend
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: LOG_LEVEL
+        value: info
+      - key: TRACKING_REFERENCE_PREFIX
+        value: MC
+      - key: FACE_RECOGNITION_THRESHOLD
+        value: "0.8"
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: CORS_ORIGIN
+        sync: false # Set to exact production Vercel origin(s), e.g. https://kottakkal-smart-city.vercel.app
+      - key: CORS_ALLOW_VERCEL_PREVIEWS
+        value: "false" # Set to "true" ONLY in staging environments
+      - key: VERCEL_PROJECT_SLUG
+        sync: false # Set in staging if dynamic preview URL matching is enabled
+      - key: MONGODB_URI
+        sync: false # MongoDB Atlas SRV URI stored in Render Secret Manager
+      - key: JWT_SECRET
+        sync: false # Cryptographically random >= 32-byte secret
+      - key: GEMINI_API_KEY
+        sync: false # Stored strictly on backend AI Gateway boundary
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
