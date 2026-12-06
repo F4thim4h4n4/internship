@@ -13,6 +13,8 @@ const { cors, buildCorsOptions } = require('./config/cors');
 const { securityLogger } = require('./config/logger');
 const { httpLoggerMiddleware } = require('./middleware/httpLogger');
 const { apiLimiter } = require('./middleware/rateLimiter');
+const { getLiveness, getReadiness } = require('./controllers/health.controller');
+const healthRoutes = require('./routes/health.routes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 /**
@@ -49,10 +51,16 @@ function createApp(options = {}) {
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(cookieParser());
 
+  // Render liveness & readiness probes (excluded from rate limiting)
+  app.get('/healthz', getLiveness);
+  app.get('/readyz', getReadiness);
+
   // Baseline IP rate limiting across versioned API endpoints
   if (!options.disableRateLimit) {
     app.use('/api/v1', apiLimiter);
   }
+
+  app.use('/api/v1/health', healthRoutes);
 
   // Base API discovery route
   app.get('/api/v1', (req, res) => {
