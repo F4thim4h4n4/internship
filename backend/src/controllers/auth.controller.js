@@ -6,14 +6,38 @@
  * extensible with JWT/refresh/logout handlers in subsequent tasks.
  */
 
+const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const mongoose = require('mongoose');
 const User = require('../../models/User');
+const AuthSession = require('../models/AuthSession');
 const AppError = require('../utils/AppError');
 const { securityLogger } = require('../config/logger');
 const { signAccessToken, DEFAULT_ACCESS_TOKEN_EXPIRES_IN } = require('../utils/jwt');
 
 const MIN_BCRYPT_ROUNDS = 10;
+const REFRESH_COOKIE_NAME = 'refreshToken';
+const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function hashToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+}
+
+function generateRefreshToken() {
+  return crypto.randomBytes(48).toString('hex');
+}
+
+function buildRefreshCookieOptions(req) {
+  const isProd = process.env.NODE_ENV === 'production';
+  const isHttps = isProd || Boolean(req && (req.secure || req.headers['x-forwarded-proto'] === 'https'));
+  return {
+    httpOnly: true,
+    secure: isProd || isHttps,
+    sameSite: isProd || isHttps ? 'none' : 'lax',
+    path: '/api/v1/auth',
+    maxAge: REFRESH_TOKEN_TTL_MS,
+  };
+}
 
 function getSaltRounds() {
   const configured = Number(process.env.BCRYPT_SALT_ROUNDS || 12);
@@ -53,6 +77,8 @@ async function resolveCitizenRoleId(deps = {}) {
 
 function createAuthController(deps = {}) {
   const UserModel = deps.UserModel || User;
+  const SessionModel = deps.AuthSessionModel || AuthSession;
+  const hasExplicitSessionModel = Boolean(deps.AuthSessionModel);
   const bcryptLib = deps.bcrypt || bcrypt;
   const resolveRoleFn = deps.resolveCitizenRoleId || (() => resolveCitizenRoleId(deps));
 
@@ -186,11 +212,33 @@ function createAuthController(deps = {}) {
               isActive: user.isActive,
             };
 
+      let sessionId = null;
+      const shouldPersistSession =
+        hasExplicitSessionModel ||
+        (mongoose.connection && mongoose.connection.readyState === 1);
+
+      if (shouldPersistSession) {
+        const rawRefreshToken = generateRefreshToken();
+        const tokenFamilyId = crypto.randomUUID();
+        const session = await SessionModel.create({
+          user_id: user._id,
+          refresh_token_hash: hashToken(rawRefreshToken),
+          token_family_id: tokenFamilyId,
+          device_info: { userAgent: (req.headers && req.headers['user-agent']) || '' },
+          ip_address: req.ip || '',
+          issued_at: new Date(),
+          expires_at: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+        });
+        sessionId = String(session._id);
+        res.cookie(REFRESH_COOKIE_NAME, rawRefreshToken, buildRefreshCookieOptions(req));
+      }
+
       const accessToken = signAccessToken({
         _id: user._id,
         name: user.name,
         role: user.role,
         departmentId: user.departmentId || user.department_id || null,
+        sessionId,
       });
 
       return res.status(200).json({
@@ -200,6 +248,105 @@ function createAuthController(deps = {}) {
           accessToken,
           expiresIn: process.env.JWT_EXPIRES_IN || DEFAULT_ACCESS_TOKEN_EXPIRES_IN,
           user: safeUser,
+        },
+        requestId: req.id,
+        correlationId: req.correlationId,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async function refreshToken(req, res, next) {
+    try {
+      const incomingToken =
+        (req.cookies && req.cookies[REFRESH_COOKIE_NAME]) ||
+        (req.body && req.body.refreshToken);
+
+      if (!incomingToken || typeof incomingToken !== 'string') {
+        return next(new AppError('Refresh token is missing.', 401, 'REFRESH_TOKEN_MISSING'));
+      }
+
+      const tokenHash = hashToken(incomingToken);
+      const existingSession = await SessionModel.findOne({ refresh_token_hash: tokenHash });
+
+      if (!existingSession) {
+        return next(new AppError('Invalid refresh token.', 401, 'INVALID_REFRESH_TOKEN'));
+      }
+
+      // Reuse detection: if a rotated/revoked token is replayed, revoke the entire token family
+      if (existingSession.revoked_at) {
+        await SessionModel.updateMany(
+          { token_family_id: existingSession.token_family_id, revoked_at: null },
+          { $set: { revoked_at: new Date(), revoke_reason: 'REFRESH_TOKEN_REUSE_DETECTED' } }
+        );
+        securityLogger.warn('Refresh token reuse detected: revoking token family', {
+          eventCode: 'SEC-AUTH-REUSE',
+          userId: String(existingSession.user_id),
+          tokenFamilyId: existingSession.token_family_id,
+          ip: req.ip,
+          requestId: req.id,
+          correlationId: req.correlationId,
+        });
+        res.clearCookie(REFRESH_COOKIE_NAME, buildRefreshCookieOptions(req));
+        return next(
+          new AppError('Refresh token has already been used or revoked.', 401, 'REFRESH_TOKEN_REUSED')
+        );
+      }
+
+      if (new Date(existingSession.expires_at).getTime() <= Date.now()) {
+        return next(new AppError('Refresh token has expired.', 401, 'REFRESH_TOKEN_EXPIRED'));
+      }
+
+      const userQuery = UserModel.findById(existingSession.user_id);
+      const user =
+        typeof userQuery.populate === 'function' ? await userQuery.populate('role') : await userQuery;
+
+      if (!user || user.isActive === false) {
+        return next(new AppError('User account unavailable.', 401, 'USER_UNAVAILABLE'));
+      }
+
+      // Rotate session: mark current session rotated and issue replacement in same family
+      existingSession.revoked_at = new Date();
+      existingSession.revoke_reason = 'ROTATED';
+      await existingSession.save();
+
+      const nextRawRefreshToken = generateRefreshToken();
+      const nextSession = await SessionModel.create({
+        user_id: user._id,
+        refresh_token_hash: hashToken(nextRawRefreshToken),
+        token_family_id: existingSession.token_family_id,
+        device_info: { userAgent: (req.headers && req.headers['user-agent']) || '' },
+        ip_address: req.ip || '',
+        issued_at: new Date(),
+        expires_at: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+      });
+
+      const accessToken = signAccessToken({
+        _id: user._id,
+        name: user.name,
+        role: user.role,
+        departmentId: user.departmentId || user.department_id || null,
+        sessionId: String(nextSession._id),
+      });
+
+      res.cookie(REFRESH_COOKIE_NAME, nextRawRefreshToken, buildRefreshCookieOptions(req));
+
+      securityLogger.info('Refresh token rotated', {
+        eventCode: 'SEC-AUTH-REFRESH',
+        userId: String(user._id),
+        sessionId: String(nextSession._id),
+        ip: req.ip,
+        requestId: req.id,
+        correlationId: req.correlationId,
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: 'Access token refreshed.',
+        data: {
+          accessToken,
+          expiresIn: process.env.JWT_EXPIRES_IN || DEFAULT_ACCESS_TOKEN_EXPIRES_IN,
         },
         requestId: req.id,
         correlationId: req.correlationId,
@@ -221,12 +368,17 @@ function createAuthController(deps = {}) {
   return {
     register,
     login,
+    refreshToken,
     getProfile,
   };
 }
 
 module.exports = {
   MIN_BCRYPT_ROUNDS,
+  REFRESH_COOKIE_NAME,
+  hashToken,
+  generateRefreshToken,
+  buildRefreshCookieOptions,
   getSaltRounds,
   resolveCitizenRoleId,
   createAuthController,
