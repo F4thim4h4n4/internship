@@ -18,6 +18,7 @@ const healthRoutes = require('./routes/health.routes');
 const authRoutes = require('./routes/auth.routes');
 const auditRoutes = require('./routes/audit.routes');
 const complaintRoutes = require('./routes/complaint.routes');
+const fileTrackingRoutes = require('./routes/fileTracking.routes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 /**
@@ -67,6 +68,7 @@ function createApp(options = {}) {
   app.use('/api/v1/auth', authRoutes);
   app.use('/api/v1/audit-logs', auditRoutes);
   app.use('/api/v1/complaints', complaintRoutes);
+  app.use('/api/v1/file-tracking', fileTrackingRoutes);
 
   // Base API discovery route
   app.get('/api/v1', (req, res) => {
