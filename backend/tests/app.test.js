@@ -47,7 +47,7 @@ describe('TASK-BE-001: Express setup with Helmet, CORS, and JSON parsing', () =>
 
     assert.equal(res.status, 403);
     assert.equal(res.body.success, false);
-    assert.equal(res.body.error, 'CORS_ORIGIN_DENIED');
+    assert.equal(res.body.error.code, 'CORS_ORIGIN_DENIED');
   });
 
   it('returns structured 404 JSON for unknown routes', async () => {
@@ -55,6 +55,6 @@ describe('TASK-BE-001: Express setup with Helmet, CORS, and JSON parsing', () =>
 
     assert.equal(res.status, 404);
     assert.equal(res.body.success, false);
-    assert.equal(res.body.error, 'NotFound');
+    assert.equal(res.body.error.code, 'NOT_FOUND');
   });
 });

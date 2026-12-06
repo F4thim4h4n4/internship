@@ -10,8 +10,9 @@ const express = require('express');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const { cors, buildCorsOptions } = require('./config/cors');
-const { logger, securityLogger } = require('./config/logger');
+const { securityLogger } = require('./config/logger');
 const { httpLoggerMiddleware } = require('./middleware/httpLogger');
+const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 /**
  * Creates and configures the Express application instance.
@@ -59,49 +60,9 @@ function createApp(options = {}) {
     });
   });
 
-  // 404 Not Found handler
-  app.use((req, res) => {
-    res.status(404).json({
-      success: false,
-      error: 'NotFound',
-      message: `Route ${req.method} ${req.originalUrl} not found.`,
-      requestId: req.id,
-      correlationId: req.correlationId,
-    });
-  });
-
-  // Error handling hook
-  app.use((err, req, res, _next) => {
-    const statusCode = err.statusCode || 500;
-    const isProd = process.env.NODE_ENV === 'production';
-
-    if (statusCode >= 500) {
-      logger.error(`Unhandled error on ${req.method} ${req.originalUrl}: ${err.message}`, {
-        requestId: req.id,
-        correlationId: req.correlationId,
-        statusCode,
-        stack: err.stack,
-      });
-    } else {
-      logger.warn(`Request error [${statusCode}] on ${req.method} ${req.originalUrl}: ${err.message}`, {
-        requestId: req.id,
-        correlationId: req.correlationId,
-        statusCode,
-      });
-    }
-
-    res.status(statusCode).json({
-      success: false,
-      error: err.code || err.name || 'Error',
-      message:
-        statusCode >= 500 && isProd
-          ? 'An internal system error occurred.'
-          : err.message || 'Request failed.',
-      requestId: req.id,
-      correlationId: req.correlationId,
-      ...(isProd || statusCode < 500 ? {} : { stack: err.stack }),
-    });
-  });
+  // 404 Not Found handler & centralized error handler
+  app.use(notFoundHandler);
+  app.use(errorHandler);
 
   return app;
 }
