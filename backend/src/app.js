@@ -9,6 +9,8 @@
 const express = require('express');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
+const swaggerUi = require('swagger-ui-express');
+const openApiSpec = require('./config/openapi');
 const { cors, buildCorsOptions } = require('./config/cors');
 const { securityLogger } = require('./config/logger');
 const { httpLoggerMiddleware } = require('./middleware/httpLogger');
@@ -19,6 +21,10 @@ const authRoutes = require('./routes/auth.routes');
 const auditRoutes = require('./routes/audit.routes');
 const complaintRoutes = require('./routes/complaint.routes');
 const fileTrackingRoutes = require('./routes/fileTracking.routes');
+const feedbackRoutes = require('./routes/feedback.routes');
+const attendanceRoutes = require('./routes/attendance.routes');
+const adminRoutes = require('./routes/admin.routes');
+const notificationRoutes = require('./routes/notification.routes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 /**
@@ -69,6 +75,14 @@ function createApp(options = {}) {
   app.use('/api/v1/audit-logs', auditRoutes);
   app.use('/api/v1/complaints', complaintRoutes);
   app.use('/api/v1/file-tracking', fileTrackingRoutes);
+  app.use('/api/v1/feedback', feedbackRoutes);
+  app.use('/api/v1/attendance', attendanceRoutes);
+  app.use('/api/v1/admin', adminRoutes);
+  app.use('/api/v1/notifications', notificationRoutes);
+
+  // Swagger/OpenAPI documentation endpoints (TASK-BE-020)
+  app.get('/api-docs.json', (_req, res) => res.status(200).json(openApiSpec));
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
   // Base API discovery route
   app.get('/api/v1', (req, res) => {
