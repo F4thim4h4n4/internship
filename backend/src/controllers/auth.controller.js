@@ -356,6 +356,61 @@ function createAuthController(deps = {}) {
     }
   }
 
+  async function logout(req, res, next) {
+    try {
+      const rawToken =
+        (req.cookies && req.cookies[REFRESH_COOKIE_NAME]) ||
+        (req.body && req.body.refreshToken);
+
+      let revokedCount = 0;
+      const shouldTouchDb =
+        hasExplicitSessionModel ||
+        (mongoose.connection && mongoose.connection.readyState === 1);
+
+      if (shouldTouchDb) {
+        if (rawToken && typeof rawToken === 'string') {
+          const tokenHash = hashToken(rawToken);
+          const session = await SessionModel.findOne({ refresh_token_hash: tokenHash });
+          if (session && !session.revoked_at) {
+            await SessionModel.updateMany(
+              { token_family_id: session.token_family_id, revoked_at: null },
+              { $set: { revoked_at: new Date(), revoke_reason: 'USER_LOGOUT' } }
+            );
+            revokedCount += 1;
+          }
+        } else if (req.user && req.user.sessionId) {
+          await SessionModel.updateMany(
+            { _id: req.user.sessionId, revoked_at: null },
+            { $set: { revoked_at: new Date(), revoke_reason: 'USER_LOGOUT' } }
+          );
+          revokedCount += 1;
+        }
+      }
+
+      const clearOpts = buildRefreshCookieOptions(req);
+      delete clearOpts.maxAge;
+      res.clearCookie(REFRESH_COOKIE_NAME, clearOpts);
+
+      securityLogger.info('User logged out and session revoked', {
+        eventCode: 'SEC-AUTH-LOGOUT',
+        userId: req.user ? String(req.user.userId) : 'anonymous',
+        revokedCount,
+        ip: req.ip,
+        requestId: req.id,
+        correlationId: req.correlationId,
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: 'Logged out successfully. Active refresh session revoked.',
+        requestId: req.id,
+        correlationId: req.correlationId,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   function getProfile(req, res) {
     return res.status(200).json({
       success: true,
@@ -369,6 +424,7 @@ function createAuthController(deps = {}) {
     register,
     login,
     refreshToken,
+    logout,
     getProfile,
   };
 }
