@@ -15,6 +15,7 @@ const { httpLoggerMiddleware } = require('./middleware/httpLogger');
 const { apiLimiter } = require('./middleware/rateLimiter');
 const { getLiveness, getReadiness } = require('./controllers/health.controller');
 const healthRoutes = require('./routes/health.routes');
+const authRoutes = require('./routes/auth.routes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 /**
@@ -61,6 +62,7 @@ function createApp(options = {}) {
   }
 
   app.use('/api/v1/health', healthRoutes);
+  app.use('/api/v1/auth', authRoutes);
 
   // Base API discovery route
   app.get('/api/v1', (req, res) => {
