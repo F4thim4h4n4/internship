@@ -12,6 +12,7 @@ const cookieParser = require('cookie-parser');
 const { cors, buildCorsOptions } = require('./config/cors');
 const { securityLogger } = require('./config/logger');
 const { httpLoggerMiddleware } = require('./middleware/httpLogger');
+const { apiLimiter } = require('./middleware/rateLimiter');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 /**
@@ -47,6 +48,11 @@ function createApp(options = {}) {
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(cookieParser());
+
+  // Baseline IP rate limiting across versioned API endpoints
+  if (!options.disableRateLimit) {
+    app.use('/api/v1', apiLimiter);
+  }
 
   // Base API discovery route
   app.get('/api/v1', (req, res) => {
