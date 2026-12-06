@@ -6,7 +6,7 @@
  * sandbox-safe integration testing without binding TCP ports.
  */
 
-const { Readable } = require('node:stream');
+const { Readable, PassThrough } = require('node:stream');
 const EventEmitter = require('node:events');
 
 /**
@@ -55,16 +55,16 @@ function invokeApp(app, options = {}) {
       },
     });
 
+    const mockSocket = new PassThrough();
+    mockSocket.remoteAddress = remoteAddress;
+    mockSocket.encrypted = false;
+
     req.method = method.toUpperCase();
     req.url = url;
     req.originalUrl = url;
     req.headers = normalizedHeaders;
-    req.socket = {
-      remoteAddress,
-      encrypted: false,
-      destroy: () => {},
-    };
-    req.connection = req.socket;
+    req.socket = mockSocket;
+    req.connection = mockSocket;
     req.httpVersion = '1.1';
     req.httpVersionMajor = 1;
     req.httpVersionMinor = 1;
