@@ -1,6 +1,6 @@
 'use strict';
 
-const { describe, it } = require('node:test');
+const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const bcrypt = require('bcrypt');
 const express = require('express');
@@ -11,6 +11,15 @@ const { errorHandler } = require('../src/middleware/errorHandler');
 const { requestContextMiddleware } = require('../src/middleware/httpLogger');
 
 describe('TASK-BE-004: Authentication signup & login APIs', () => {
+  const originalSecret = process.env.JWT_SECRET;
+
+  beforeEach(() => {
+    process.env.JWT_SECRET = 'test-auth-secret-key-with-at-least-32-chars';
+  });
+
+  afterEach(() => {
+    process.env.JWT_SECRET = originalSecret;
+  });
   function buildMockAuthApp() {
     const users = [];
     const citizenRoleId = '507f1f77bcf86cd799439011';

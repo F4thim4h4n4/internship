@@ -11,6 +11,7 @@ const mongoose = require('mongoose');
 const User = require('../../models/User');
 const AppError = require('../utils/AppError');
 const { securityLogger } = require('../config/logger');
+const { signAccessToken, DEFAULT_ACCESS_TOKEN_EXPIRES_IN } = require('../utils/jwt');
 
 const MIN_BCRYPT_ROUNDS = 10;
 
@@ -185,10 +186,21 @@ function createAuthController(deps = {}) {
               isActive: user.isActive,
             };
 
+      const accessToken = signAccessToken({
+        _id: user._id,
+        name: user.name,
+        role: user.role,
+        departmentId: user.departmentId || user.department_id || null,
+      });
+
       return res.status(200).json({
         success: true,
         message: 'Login successful.',
-        data: { user: safeUser },
+        data: {
+          accessToken,
+          expiresIn: process.env.JWT_EXPIRES_IN || DEFAULT_ACCESS_TOKEN_EXPIRES_IN,
+          user: safeUser,
+        },
         requestId: req.id,
         correlationId: req.correlationId,
       });
@@ -197,9 +209,19 @@ function createAuthController(deps = {}) {
     }
   }
 
+  function getProfile(req, res) {
+    return res.status(200).json({
+      success: true,
+      data: { user: req.user },
+      requestId: req.id,
+      correlationId: req.correlationId,
+    });
+  }
+
   return {
     register,
     login,
+    getProfile,
   };
 }
 
