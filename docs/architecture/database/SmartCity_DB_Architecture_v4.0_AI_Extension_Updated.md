@@ -1716,6 +1716,51 @@ db.complaint_assignments.createIndex({ assignedBy: 1, assignedAt: -1 })
 - Static helpers: `getAssignmentHistory(complaintId, { sort, populateUsers })`, `findByComplaint()`, `findByAssignee()`, `findByAssigner()`, `findByStatus()`.
 - Chainable query helpers: `.byComplaint()`, `.byAssignee()`, `.byAssigner()`, `.byStatus()`, `.newestFirst()`.
 
+## 19. File Tracking and Progress Steps Schema Implementation (TASK-DB-007)
+
+### Collection: `file_tracking` (`backend/models/FileTracking.js`)
+
+Purpose: Tracks official municipal files across department transfers with sequential tracking numbers, source/target department references, current status, embedded chronological progress timeline, and optional file metadata.
+
+```javascript
+{
+  _id: ObjectId,
+  trackingNumber: String,      // Unique auto-generated MUN-FILE-YYYY-NNNNN
+  sourceDepartment: ObjectId,  // Required ref -> departments
+  targetDepartment: ObjectId,  // Required ref -> departments (must differ from sourceDepartment)
+  transferDate: Date,          // Default: Date.now
+  currentStatus: Enum("Created", "Submitted", "Under Review", "Forwarded", "Approved", "Rejected", "Completed", "On Hold"), // Default: "Created"
+  timeline: [
+    {
+      department: ObjectId,    // Required ref -> departments
+      status: String,          // Workflow status enum
+      remarks: String,
+      updatedBy: ObjectId,     // Optional ref -> users
+      timestamp: Date,         // Non-decreasing chronological order
+      fromDepartment: ObjectId,// Required on Forwarded steps
+      toDepartment: ObjectId   // Required on Forwarded steps
+    }
+  ],
+  metadata: {
+    fileTitle: String,
+    fileDescription: String,
+    fileType: String,
+    referenceNumber: String,
+    attachments: [String]      // URI/path strings only (no inline binary/data URIs)
+  },
+  relatedComplaint: ObjectId,  // Optional ref -> complaints
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Validations, Sequencing & Indexes
+
+- Atomic counter generation (`counters` collection) prevents tracking number collisions during concurrent creation.
+- Timeline validation enforces non-decreasing timestamps, valid initial status (`Created` or `Submitted`), `fromDepartment != toDepartment` on `Forwarded` steps, no transitions out of terminal `Completed`/`Rejected` states, and strict equality between `currentStatus` and the latest timeline entry.
+- Indexes: unique `trackingNumber`, `sourceDepartment`, `targetDepartment`, `currentStatus`, `transferDate`, `{ targetDepartment: 1, currentStatus: 1, transferDate: -1 }`, `{ sourceDepartment: 1, transferDate: -1 }`, and `{ 'timeline.department': 1, 'timeline.timestamp': -1 }`.
+
+
 
 
 
