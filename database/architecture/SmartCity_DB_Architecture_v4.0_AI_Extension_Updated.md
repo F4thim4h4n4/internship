@@ -1627,4 +1627,46 @@ db.departments.createIndex({ isActive: 1, departmentCode: 1 })
 
 Idempotently upserts 6 baseline departments keyed on `departmentCode` via `findOneAndUpdate` + `$setOnInsert` (`ADMIN`, `HEALTH`, `ENGINEERING`, `REVENUE`, `SANITATION`, `PUBLIC_WORKS`) while preserving existing leads, staff allocations, and custom fields.
 
+## 17. Complaint Schema Core Implementation (TASK-DB-005)
+
+### Collection: `complaints` (`backend/models/Complaint.js`)
+
+Purpose: Stores citizen-submitted municipal complaints with category, description, creator linkage, status lifecycle, optional geolocation, and attachment URI references.
+
+```javascript
+{
+  _id: ObjectId,
+  category: String,          // Required, trimmed (2–100 chars)
+  description: String,       // Required, trimmed (10–2000 chars)
+  createdBy: ObjectId,       // Required ref -> users
+  status: Enum("Open", "In Progress", "Resolved"), // Default: "Open"
+  location: {                // Optional subdocument
+    latitude: Number,        // -90 to 90
+    longitude: Number        // -180 to 180
+  },
+  attachments: [String],     // URI/storage path strings (no inline binary/data URIs)
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Schema Options & Validation Rules
+
+- `strict: true`, `timestamps: true`, `versionKey: false`, `collection: 'complaints'`.
+- `category` and `description` are trimmed and reject empty/whitespace-only strings.
+- `status` uses strict enum validation (`Open`, `In Progress`, `Resolved`), defaulting to `Open`.
+- `location` is optional; when provided, both `latitude` (`-90..90`) and `longitude` (`-180..180`) must be finite numbers.
+- `attachments` validates non-empty URI/storage path strings (max 500 chars) and rejects inline `data:` binary payloads.
+
+### Indexes
+
+```javascript
+db.complaints.createIndex({ createdBy: 1 })
+db.complaints.createIndex({ status: 1 })
+db.complaints.createIndex({ createdBy: 1, status: 1, createdAt: -1 })
+db.complaints.createIndex({ status: 1, createdAt: -1 })
+db.complaints.createIndex({ category: 1, status: 1 })
+```
+
+
 
