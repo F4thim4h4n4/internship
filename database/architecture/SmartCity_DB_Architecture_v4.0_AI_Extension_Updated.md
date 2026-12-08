@@ -1668,5 +1668,54 @@ db.complaints.createIndex({ status: 1, createdAt: -1 })
 db.complaints.createIndex({ category: 1, status: 1 })
 ```
 
+## 18. Complaint Assignment Schema Implementation (TASK-DB-006)
+
+### Collection: `complaint_assignments` (`backend/models/ComplaintAssignment.js`)
+
+Purpose: Tracks complaint-to-employee assignments, dispatching managers, assignment timestamps, and full reassignment history without overwriting prior records.
+
+```javascript
+{
+  _id: ObjectId,
+  complaintId: ObjectId,     // Required ref -> complaints
+  assignedTo: ObjectId,      // Required ref -> users (active authorized staff)
+  assignedBy: ObjectId,      // Required ref -> users (active authorized manager/dispatcher)
+  assignedAt: Date,          // Default: Date.now
+  status: Enum("assigned", "accepted", "in_progress", "resolved", "reassigned", "cancelled"), // Default: "assigned"
+  kanban_column: Enum("assigned", "in_progress", "resolved"),
+  priority: Enum("low", "normal", "high", "urgent"),
+  assigned_department_id: ObjectId,
+  accepted_at: Date,
+  due_at: Date,
+  completed_at: Date,
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Pre-Save Validation & RBAC Rules
+
+- Async `pre('save')` middleware verifies:
+  1. `complaintId` exists in `complaints`.
+  2. `assignedTo` exists in `users`, is active (`isActive !== false`, `employment_status === 'active'`), and holds an authorized staff role (`MUNICIPAL_STAFF`, `DEPARTMENT_OFFICER`, `ADMIN`, `ADMINISTRATOR`, `STAFF`).
+  3. `assignedBy` exists in `users`, is active, and holds an authorized manager/dispatcher role (`DEPARTMENT_OFFICER`, `ADMIN`, `ADMINISTRATOR`, `SUPER_ADMIN`).
+- Citizens and ordinary staff cannot act as dispatchers (`assignedBy`), and citizens cannot be assigned complaints (`assignedTo`).
+
+### Indexes & History Queries
+
+```javascript
+db.complaint_assignments.createIndex({ complaintId: 1 })
+db.complaint_assignments.createIndex({ assignedTo: 1 })
+db.complaint_assignments.createIndex({ assignedBy: 1 })
+db.complaint_assignments.createIndex({ status: 1 })
+db.complaint_assignments.createIndex({ complaintId: 1, assignedAt: -1 })
+db.complaint_assignments.createIndex({ assignedTo: 1, status: 1, assignedAt: -1 })
+db.complaint_assignments.createIndex({ assignedBy: 1, assignedAt: -1 })
+```
+
+- Static helpers: `getAssignmentHistory(complaintId, { sort, populateUsers })`, `findByComplaint()`, `findByAssignee()`, `findByAssigner()`, `findByStatus()`.
+- Chainable query helpers: `.byComplaint()`, `.byAssignee()`, `.byAssigner()`, `.byStatus()`, `.newestFirst()`.
+
+
 
 
