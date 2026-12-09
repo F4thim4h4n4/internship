@@ -1760,6 +1760,31 @@ Purpose: Tracks official municipal files across department transfers with sequen
 - Timeline validation enforces non-decreasing timestamps, valid initial status (`Created` or `Submitted`), `fromDepartment != toDepartment` on `Forwarded` steps, no transitions out of terminal `Completed`/`Rejected` states, and strict equality between `currentStatus` and the latest timeline entry.
 - Indexes: unique `trackingNumber`, `sourceDepartment`, `targetDepartment`, `currentStatus`, `transferDate`, `{ targetDepartment: 1, currentStatus: 1, transferDate: -1 }`, `{ sourceDepartment: 1, transferDate: -1 }`, and `{ 'timeline.department': 1, 'timeline.timestamp': -1 }`.
 
+## 20. Citizen Feedback Schema Implementation (TASK-DB-008)
+
+### Collection: `feedback` (`backend/models/Feedback.js`)
+
+Purpose: Collects satisfaction ratings (1–5) and optional comments from citizens after their complaints reach an eligible resolved/closed status.
+
+```javascript
+{
+  _id: ObjectId,
+  complaintId: ObjectId,     // Required, unique ref -> complaints
+  citizenId: ObjectId,       // Required ref -> users (must match complaint.createdBy)
+  rating: Number,            // Required integer 1..5
+  description: String,       // Optional, trimmed (max 1000 chars)
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Eligibility, Ownership & Integrity Rules
+
+- `rating` strictly enforces integer values between `1` and `5` (rejects decimals, strings, `<1`, `>5`, and missing ratings).
+- `pre('save')` verifies the referenced complaint exists and has status `Resolved` or `Closed` (rejecting `Open` and `In Progress` complaints), verifies the citizen exists and is active, confirms `citizenId === complaint.createdBy`, and checks `$locals.authenticatedUserId` when supplied to prevent client spoofing.
+- Indexes: unique `{ complaintId: 1 }` (one feedback per complaint), `{ citizenId: 1 }`, `{ rating: 1 }`, `{ citizenId: 1, createdAt: -1 }`, and `{ rating: 1, createdAt: -1 }`.
+
+
 
 
 
