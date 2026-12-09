@@ -1784,6 +1784,47 @@ Purpose: Collects satisfaction ratings (1–5) and optional comments from citize
 - `pre('save')` verifies the referenced complaint exists and has status `Resolved` or `Closed` (rejecting `Open` and `In Progress` complaints), verifies the citizen exists and is active, confirms `citizenId === complaint.createdBy`, and checks `$locals.authenticatedUserId` when supplied to prevent client spoofing.
 - Indexes: unique `{ complaintId: 1 }` (one feedback per complaint), `{ citizenId: 1 }`, `{ rating: 1 }`, `{ citizenId: 1, createdAt: -1 }`, and `{ rating: 1, createdAt: -1 }`.
 
+## 21. Staff Attendance Schema Implementation (TASK-DB-009)
+
+### Collection: `attendance` (`backend/models/Attendance.js`)
+
+Purpose: Records municipal staff punch-in and punch-out sessions, GPS coordinates, verification method, explicit biometric consent status, and verification metadata without storing raw biometric images or embeddings.
+
+```javascript
+{
+  _id: ObjectId,
+  employeeId: ObjectId,        // Required ref -> users (active authorized staff; citizens rejected)
+  punchIn: Date,               // Required UTC timestamp (clock-skew tolerance: 5 minutes)
+  punchOut: Date,              // Optional (default: null; must be > punchIn when set)
+  attendanceDate: Date,        // UTC midnight (00:00:00.000Z) derived from punchIn
+  location: {                  // Optional subdocument
+    latitude: Number,          // -90 to 90
+    longitude: Number          // -180 to 180
+  },
+  verificationType: Enum("face", "manual", "device_card", "supervisor_override"),
+  biometricConsent: Boolean,   // Required, default: false (must be true for "face")
+  verificationDetails: {       // Optional metadata subdocument (no raw images/embeddings)
+    verifiedAt: Date,
+    verifiedBy: ObjectId,      // Ref -> users (authorized supervisor for manual/override)
+    remarks: String,
+    confidenceScore: Number    // 0..1
+  },
+  shift_id: ObjectId,          // Default: null (supports multi-shift policies)
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Integrity, Consent & Indexing
+
+- Uses the official architecture enum (`face`, `manual`, `device_card`, `supervisor_override`), rejecting `'GPS'` alone as identity verification.
+- Requires `biometricConsent: true` for `face` verification; requires authorized supervisor `verifiedBy !== employeeId` and non-empty remarks/fallback reason for `manual` / `supervisor_override`.
+- Indexes:
+  - Partial unique active session index: `{ employeeId: 1 }` with `partialFilterExpression: { punchOut: null }` (`idx_unique_active_attendance_session`)
+  - Shift-aware daily unique index: `{ employeeId: 1, attendanceDate: 1, shift_id: 1 }` (`idx_unique_employee_daily_shift_attendance`)
+  - History & reporting indexes: `{ employeeId: 1, punchIn: -1 }`, `{ attendanceDate: 1 }`, `{ verificationType: 1, attendanceDate: -1 }`.
+
+
 
 
 
