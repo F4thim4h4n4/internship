@@ -345,6 +345,7 @@ const fileTrackingSchema = new Schema(
 fileTrackingSchema.index({ targetDepartment: 1, currentStatus: 1, transferDate: -1 });
 fileTrackingSchema.index({ sourceDepartment: 1, transferDate: -1 });
 fileTrackingSchema.index({ 'timeline.department': 1, 'timeline.timestamp': -1 });
+fileTrackingSchema.index({ relatedComplaint: 1 }, { sparse: true });
 
 // ── Pre-Validate Hook: Auto-Generation, Department Rules & Timeline Sequencing ─
 fileTrackingSchema.pre('validate', async function () {

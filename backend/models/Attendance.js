@@ -28,6 +28,11 @@
  */
 
 const mongoose = require('mongoose');
+const {
+  geoJsonPointSchema,
+  normalizeGeoLocationInput,
+  buildNearSphereFilter,
+} = require('../utils/geoLocation');
 
 const { Schema } = mongoose;
 
@@ -91,39 +96,6 @@ const AUTHORIZED_VERIFIER_ROLE_NAMES = Object.freeze([
 function normalizeToUtcMidnight(date) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
-
-const locationSchema = new Schema(
-  {
-    latitude: {
-      type: Number,
-      required: [true, 'Location latitude is required when location is provided.'],
-      min: [-90, 'Latitude must be between -90 and 90 degrees.'],
-      max: [90, 'Latitude must be between -90 and 90 degrees.'],
-      validate: {
-        validator: function (value) {
-          return typeof value === 'number' && Number.isFinite(value);
-        },
-        message: 'Latitude must be a finite number between -90 and 90.',
-      },
-    },
-    longitude: {
-      type: Number,
-      required: [true, 'Location longitude is required when location is provided.'],
-      min: [-180, 'Longitude must be between -180 and 180 degrees.'],
-      max: [180, 'Longitude must be between -180 and 180 degrees.'],
-      validate: {
-        validator: function (value) {
-          return typeof value === 'number' && Number.isFinite(value);
-        },
-        message: 'Longitude must be a finite number between -180 and 180.',
-      },
-    },
-  },
-  {
-    _id: false,
-    strict: true,
-  }
-);
 
 const verificationDetailsSchema = new Schema(
   {
@@ -288,8 +260,13 @@ const attendanceSchema = new Schema(
     },
 
     location: {
-      type: locationSchema,
+      type: geoJsonPointSchema,
       default: undefined,
+      set: function (value) {
+        const normalized = normalizeGeoLocationInput(value);
+        this._invalidLocationError = normalized.error;
+        return normalized.value;
+      },
     },
 
     verificationType: {
@@ -368,6 +345,8 @@ attendanceSchema.index(
 attendanceSchema.index({ employeeId: 1, punchIn: -1 });
 // 4. Daily attendance queries by verification method
 attendanceSchema.index({ verificationType: 1, attendanceDate: -1 });
+// 5. Geospatial index on optional GPS coordinates (sparse skips non-GPS/manual entries)
+attendanceSchema.index({ location: '2dsphere' }, { sparse: true });
 
 // ── Compatibility Virtuals (DB Architecture v4.0 snake_case aliases) ──────────
 attendanceSchema.virtual('verification_method')
@@ -380,6 +359,10 @@ attendanceSchema.virtual('verification_method')
 
 // ── Pre-Validate Hook: UTC Date Normalization & Verification Rules ────────────
 attendanceSchema.pre('validate', function () {
+  if (this._invalidLocationError) {
+    this.invalidate('location', this._invalidLocationError);
+  }
+
   // Derive or normalize attendanceDate to UTC midnight (00:00:00.000Z)
   if (!this.attendanceDate && this.punchIn instanceof Date && !Number.isNaN(this.punchIn.getTime())) {
     this.attendanceDate = normalizeToUtcMidnight(this.punchIn);
@@ -647,6 +630,18 @@ attendanceSchema.statics.findByVerificationType = function (verificationType, fi
 attendanceSchema.statics.getHistorySortedByPunchIn = function (filter = {}, sortOrder = 'desc') {
   const dir = sortOrder === 'asc' ? 1 : -1;
   return this.find(filter).sort({ punchIn: dir });
+};
+
+/**
+ * Finds GPS-verified attendance logs near [longitude, latitude] using 2dsphere index.
+ */
+attendanceSchema.statics.findNear = function (
+  longitude,
+  latitude,
+  maxDistanceMeters = 500,
+  filter = {}
+) {
+  return this.find(buildNearSphereFilter(longitude, latitude, maxDistanceMeters, filter));
 };
 
 // ── Duplicate Key Error Handling (MongoDB E11000) ─────────────────────────────

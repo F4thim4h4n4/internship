@@ -1931,6 +1931,19 @@ Purpose: Stores English/Malayalam citizen chatbot sessions, embedded turn-by-tur
 - **Indexes**: `{ sessionId: 1 }` (`unique: true`), `{ citizenId: 1 }`, `{ lastActivityAt: -1 }`, `{ expiresAt: 1 }` (`expireAfterSeconds: 0`), `{ citizenId: 1, lastActivityAt: -1 }`, `{ status: 1, lastActivityAt: -1 }`, `{ correlationId: 1 }` (`sparse: true`).
 - **Helpers**: `createSession()`, `findBySessionId()`, `findSessionsByCitizen()`, `findLatestSessionsByCitizen()`, `findActiveSessions()`, `appendUserMessage()`, `appendAssistantResponse()`, `isSessionExpired()`, `getChronologicalMessages()`, and `toCitizenSafeJSON()`.
 
+## 25. Database Indexing & Geospatial Optimization (TASK-DB-013)
+
+### Unique, Compound, TTL & Geospatial (`2dsphere`) Standards
+
+1. **Unique Identifier Enforcement**:
+   - `users`: Unique index `{ email: 1 }` (trimmed, lowercased, regex-validated). Removed duplicate field-level `sparse: true` declarations on `phone`, `aadhaar_hash`, and `employee_code` so single-field definitions match explicit schema indexes cleanly.
+   - `file_tracking`: Unique index `{ trackingNumber: 1 }` + sparse `{ relatedComplaint: 1 }` index for complaint-linked lookups.
+2. **GeoJSON `2dsphere` Geospatial Indexing (`complaints` & `attendance`)**:
+   - Both collections use canonical GeoJSON Point `location` (`{ type: "Point", coordinates: [longitude, latitude] }`) indexed with `{ location: "2dsphere" }` (`sparse: true` so non-GPS/manual entries omit `location` safely).
+   - Shared helper [geoLocation.js](file:///C:/Users/Fathima%20hana%20HS/Documents/internship/internship/backend/utils/geoLocation.js) enforces longitude `[-180, 180]`, latitude `[-90, 90]`, normalizes legacy `{ latitude, longitude }` inputs while maintaining `latitude`/`longitude` virtuals, and backs `findNear()`, `findWithinRadius()`, and `findWithinGeometry()`.
+3. **Safe Production Index Initialization (`backend/seed/ensureIndexes.js`)**:
+   - Pre-checks duplicate unique keys via `$group` aggregations without deleting production documents, executes non-destructive `createIndexes()` across all 12 schemas, and avoids destructive `syncIndexes()`.
+
 
 
 

@@ -23,45 +23,19 @@
  */
 
 const mongoose = require('mongoose');
+const {
+  geoJsonPointSchema,
+  normalizeGeoLocationInput,
+  buildNearSphereFilter,
+  buildWithinRadiusFilter,
+  buildWithinGeometryFilter,
+} = require('../utils/geoLocation');
 
 const { Schema } = mongoose;
 
 const COMPLAINT_STATUSES = Object.freeze(['Open', 'In Progress', 'Resolved']);
 const MAX_ATTACHMENT_LENGTH = 500;
 const DATA_URI_REGEX = /^data:/i;
-
-const locationSchema = new Schema(
-  {
-    latitude: {
-      type: Number,
-      required: [true, 'Location latitude is required when location is provided.'],
-      min: [-90, 'Latitude must be between -90 and 90 degrees.'],
-      max: [90, 'Latitude must be between -90 and 90 degrees.'],
-      validate: {
-        validator: function (value) {
-          return typeof value === 'number' && Number.isFinite(value);
-        },
-        message: 'Latitude must be a finite number between -90 and 90.',
-      },
-    },
-    longitude: {
-      type: Number,
-      required: [true, 'Location longitude is required when location is provided.'],
-      min: [-180, 'Longitude must be between -180 and 180 degrees.'],
-      max: [180, 'Longitude must be between -180 and 180 degrees.'],
-      validate: {
-        validator: function (value) {
-          return typeof value === 'number' && Number.isFinite(value);
-        },
-        message: 'Longitude must be a finite number between -180 and 180.',
-      },
-    },
-  },
-  {
-    _id: false,
-    strict: true,
-  }
-);
 
 const complaintSchema = new Schema(
   {
@@ -118,8 +92,13 @@ const complaintSchema = new Schema(
     },
 
     location: {
-      type: locationSchema,
+      type: geoJsonPointSchema,
       default: undefined,
+      set: function (value) {
+        const normalized = normalizeGeoLocationInput(value);
+        this._invalidLocationError = normalized.error;
+        return normalized.value;
+      },
     },
 
     attachments: {
@@ -168,10 +147,11 @@ const complaintSchema = new Schema(
   }
 );
 
-// ── Compound Indexes for Common Portal Query Patterns ─────────────────────────
+// ── Compound & Geospatial Indexes for Common Portal Query Patterns ────────────
 complaintSchema.index({ createdBy: 1, status: 1, createdAt: -1 });
 complaintSchema.index({ status: 1, createdAt: -1 });
 complaintSchema.index({ category: 1, status: 1 });
+complaintSchema.index({ location: '2dsphere' }, { sparse: true });
 
 // ── Pre-Validate Hook ─────────────────────────────────────────────────────────
 complaintSchema.pre('validate', function () {
@@ -183,6 +163,9 @@ complaintSchema.pre('validate', function () {
   }
   if (this._invalidAttachmentError) {
     this.invalidate('attachments', this._invalidAttachmentError);
+  }
+  if (this._invalidLocationError) {
+    this.invalidate('location', this._invalidLocationError);
   }
 });
 
@@ -227,6 +210,37 @@ complaintSchema.statics.findByStatus = function (status, filter = {}) {
     );
   }
   return this.find({ ...filter, status }).sort({ createdAt: -1 });
+};
+
+/**
+ * Finds complaints near [longitude, latitude] ordered by spherical distance.
+ */
+complaintSchema.statics.findNear = function (
+  longitude,
+  latitude,
+  maxDistanceMeters = 5000,
+  filter = {}
+) {
+  return this.find(buildNearSphereFilter(longitude, latitude, maxDistanceMeters, filter));
+};
+
+/**
+ * Finds complaints within a circular radius (meters) of [longitude, latitude].
+ */
+complaintSchema.statics.findWithinRadius = function (
+  longitude,
+  latitude,
+  radiusMeters,
+  filter = {}
+) {
+  return this.find(buildWithinRadiusFilter(longitude, latitude, radiusMeters, filter));
+};
+
+/**
+ * Finds complaints inside a GeoJSON polygon/boundary geometry.
+ */
+complaintSchema.statics.findWithinGeometry = function (geometry, filter = {}) {
+  return this.find(buildWithinGeometryFilter(geometry, filter));
 };
 
 // ── Instance Helper Methods ───────────────────────────────────────────────────

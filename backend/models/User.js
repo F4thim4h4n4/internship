@@ -88,13 +88,11 @@ const userSchema = new Schema(
     phone: {
       type: String,
       trim: true,
-      sparse: true,
     },
 
     aadhaar_hash: {
       type: String,
       trim: true,
-      sparse: true,
     },
 
     profile_photo_file_id: {
@@ -116,7 +114,6 @@ const userSchema = new Schema(
     employee_code: {
       type: String,
       trim: true,
-      sparse: true,
     },
 
     employment_status: {
