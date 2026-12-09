@@ -11,17 +11,19 @@
  */
 
 const mongoose = require('mongoose');
+const { validateCoordinates } = require('./validators/coordinateValidator');
 
 const { Schema } = mongoose;
 
 const EARTH_RADIUS_METERS = 6378100;
 
 /**
- * Validate [longitude, latitude] coordinate array bounds.
+ * Validate [longitude, latitude] coordinate array bounds and configured municipal boundary.
  * @param {*} coords
- * @returns {{ valid: boolean, error?: string }}
+ * @param {Object} [options]
+ * @returns {{ valid: boolean, error?: string, boundaryStatus?: Object }}
  */
-function validateGeoCoordinates(coords) {
+function validateGeoCoordinates(coords, options = {}) {
   if (!Array.isArray(coords) || coords.length !== 2) {
     return {
       valid: false,
@@ -30,21 +32,7 @@ function validateGeoCoordinates(coords) {
   }
 
   const [longitude, latitude] = coords;
-
-  if (typeof longitude !== 'number' || !Number.isFinite(longitude)) {
-    return { valid: false, error: 'Longitude must be a finite number between -180 and 180.' };
-  }
-  if (longitude < -180 || longitude > 180) {
-    return { valid: false, error: 'Longitude must be between -180 and 180 degrees.' };
-  }
-  if (typeof latitude !== 'number' || !Number.isFinite(latitude)) {
-    return { valid: false, error: 'Latitude must be a finite number between -90 and 90.' };
-  }
-  if (latitude < -90 || latitude > 90) {
-    return { valid: false, error: 'Latitude must be between -90 and 90 degrees.' };
-  }
-
-  return { valid: true };
+  return validateCoordinates(longitude, latitude, options);
 }
 
 /**
@@ -80,7 +68,9 @@ function normalizeGeoLocationInput(input) {
     const check = validateGeoCoordinates(input.coordinates);
     if (!check.valid) {
       return {
-        value: undefined,
+        value: Array.isArray(input.coordinates)
+          ? { type: 'Point', coordinates: input.coordinates }
+          : undefined,
         error: check.error,
       };
     }
@@ -140,7 +130,8 @@ const geoJsonPointSchema = new Schema(
         validator(coords) {
           return validateGeoCoordinates(coords).valid;
         },
-        message:
+        message: (props) =>
+          validateGeoCoordinates(props.value).error ||
           'GeoJSON coordinates must be [longitude, latitude] with longitude (-180..180) and latitude (-90..90).',
       },
     },

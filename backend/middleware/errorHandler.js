@@ -78,14 +78,21 @@ function formatErrorResponse(err) {
       }
     }
 
+    const formattedErrors = errorEntries.map(([field, valErr]) => ({
+      field,
+      message: (valErr && valErr.message) || 'Invalid value.',
+    }));
     const [firstField, firstErr] = errorEntries[0] || [];
     return {
       statusCode: 400,
       body: {
         success: false,
-        message: (firstErr && firstErr.message) || err.message || 'Validation failed.',
+        message: 'Validation failed',
         ...(firstField ? { field: firstField } : {}),
         code: 'VALIDATION_ERROR',
+        errors: formattedErrors.length > 0
+          ? formattedErrors
+          : [{ field: firstField || 'input', message: (firstErr && firstErr.message) || err.message || 'Validation failed.' }],
       },
     };
   }

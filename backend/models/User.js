@@ -26,11 +26,14 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcrypt');
 const { attachReferenceValidation } = require('../utils/referenceValidator');
+const {
+  validateEmail,
+  validateIndianMobile,
+  DEFAULT_MOBILE_ERROR,
+  validateSanitizedText,
+} = require('../utils/validators');
 
 const { Schema } = mongoose;
-
-// Standard RFC-5322 compatible email validation pattern
-const EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
 
 // Standard bcrypt hash signature ($2a$, $2b$, or $2y$, followed by cost factor and 53 base64 characters)
 const BCRYPT_HASH_REGEX = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
@@ -43,6 +46,23 @@ const userSchema = new Schema(
       trim: true,
       minlength: [2, 'Name must be at least 2 characters.'],
       maxlength: [100, 'Name must not exceed 100 characters.'],
+      validate: {
+        validator: function (value) {
+          return validateSanitizedText(value, {
+            fieldName: 'Name',
+            required: true,
+            minLength: 2,
+            maxLength: 100,
+          }).valid;
+        },
+        message: (props) =>
+          validateSanitizedText(props.value, {
+            fieldName: 'Name',
+            required: true,
+            minLength: 2,
+            maxLength: 100,
+          }).message || 'Name is invalid.',
+      },
     },
 
     email: {
@@ -54,9 +74,9 @@ const userSchema = new Schema(
       maxlength: [255, 'Email must not exceed 255 characters.'],
       validate: {
         validator: function (value) {
-          return EMAIL_REGEX.test(value);
+          return validateEmail(value, { required: true }).valid;
         },
-        message: (props) => `"${props.value}" is not a valid email address format.`,
+        message: (props) => validateEmail(props.value, { required: true }).message,
       },
     },
 
@@ -89,6 +109,12 @@ const userSchema = new Schema(
     phone: {
       type: String,
       trim: true,
+      validate: {
+        validator: function (value) {
+          return validateIndianMobile(value, { required: false }).valid;
+        },
+        message: DEFAULT_MOBILE_ERROR,
+      },
     },
 
     aadhaar_hash: {
@@ -169,6 +195,17 @@ userSchema.virtual('department_id')
   })
   .set(function (value) {
     this.department = value;
+  });
+
+/**
+ * Virtual `mobileNumber` alias mapping to `phone` for consistent TASK-DB-015 compatibility.
+ */
+userSchema.virtual('mobileNumber')
+  .get(function () {
+    return this.phone;
+  })
+  .set(function (value) {
+    this.phone = value;
   });
 
 /**
@@ -292,6 +329,13 @@ const handleDuplicateKeyError = (error, doc, next) => {
 userSchema.post('save', handleDuplicateKeyError);
 userSchema.post('insertMany', handleDuplicateKeyError);
 userSchema.post('findOneAndUpdate', handleDuplicateKeyError);
+
+// Enforce Mongoose query update validation (`runValidators: true`) by default (TASK-DB-015)
+userSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], function enableUpdateValidators() {
+  if (this.getOptions().runValidators === undefined) {
+    this.setOptions({ runValidators: true });
+  }
+});
 
 // ── Foreign Reference Bounds Validation (TASK-DB-014) ─────────────────────────
 attachReferenceValidation(userSchema, [

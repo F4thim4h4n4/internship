@@ -1953,6 +1953,15 @@ Purpose: Stores English/Malayalam citizen chatbot sessions, embedded turn-by-tur
 - **Create & Query Update Coverage**: Validates document operations via `pre('validate')` / `pre('save')` AND query updates (`findOneAndUpdate`, `findByIdAndUpdate`, `updateOne`, `updateMany`, `replaceOne`, `findOneAndReplace`) across `$set`, `$setOnInsert`, `$unset`, `$push`, and `$addToSet`.
 - **Consistent API Errors**: Rejects nonexistent or malformed foreign keys with `ReferenceValidationError` (`{ success: false, message, field, code }`) mapped by `errorHandler` to HTTP `404` / `400` without returning HTTP `500` or exposing database internals.
 
+## 27. Database Validation Rules & Boundary Controls (TASK-DB-015)
+
+### Reusable Validator Utilities (`backend/utils/validators/`)
+
+- **Mobile Number (`mobileValidator.js`)**: Enforces 10-digit Indian format (`/^[6-9]\d{9}$/`, trimmed) on `User.phone` (and `mobileNumber` virtual alias); permits optional omission when not required and rejects invalid prefixes (`0–5`), incorrect lengths, alphabetic chars, and special characters.
+- **Email & Domain (`emailValidator.js`)**: Validates RFC-style local part and hostname domain/TLD structure on `User.email` (trimmed + lowercased), accepting legitimate providers (`gmail.com`, `example.org`, `college.ac.in`, etc.) without hardcoded allowlists or DNS calls while rejecting malformed usernames/domains (`user@invalid_domain.com`, missing `@`/`TLD`, `@@`).
+- **Geographic Coordinates & Municipal Bounds (`coordinateValidator.js`, `municipalBoundaryValidator.js`)**: Enforces finite WGS84 bounds (`latitude` `-90..90`, `longitude` `-180..180`) across `Complaint.location` and `Attendance.location`. Because official municipal boundary coordinates are not defined in the architecture specification, municipal boundary verification currently defaults to `COORDINATE_RANGE_ONLY` mode and automatically activates bounding-box (`MUNICIPAL_BOUNDARY_MIN_LAT`..`MAX_LNG`) or ray-casting GeoJSON polygon (`MUNICIPAL_BOUNDARY_POLYGON_JSON`) checks once configured.
+- **Text Sanity & Update Validation (`textSanityValidator.js`)**: Preserves legitimate Malayalam and English Unicode text while rejecting whitespace-only strings and type errors, enforces `runValidators: true` on `findOneAndUpdate`/`updateOne`/`updateMany`, and maps Mongoose `ValidationError` via `errorHandler` into `{ success: false, message: "Validation failed", field, code: "VALIDATION_ERROR", errors: [{ field, message }] }`.
+
 
 
 

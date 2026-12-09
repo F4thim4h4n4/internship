@@ -274,6 +274,13 @@ complaintSchema.post('save', handleDuplicateKeyError);
 complaintSchema.post('insertMany', handleDuplicateKeyError);
 complaintSchema.post('findOneAndUpdate', handleDuplicateKeyError);
 
+// Enforce Mongoose query update validation (`runValidators: true`) by default (TASK-DB-015)
+complaintSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], function enableUpdateValidators() {
+  if (this.getOptions().runValidators === undefined) {
+    this.setOptions({ runValidators: true });
+  }
+});
+
 // ── Foreign Reference Bounds Validation (TASK-DB-014) ─────────────────────────
 const { attachReferenceValidation } = require('../utils/referenceValidator');
 attachReferenceValidation(complaintSchema, [

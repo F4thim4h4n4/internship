@@ -661,6 +661,13 @@ attendanceSchema.post('save', handleDuplicateKeyError);
 attendanceSchema.post('insertMany', handleDuplicateKeyError);
 attendanceSchema.post('findOneAndUpdate', handleDuplicateKeyError);
 
+// Enforce Mongoose query update validation (`runValidators: true`) by default (TASK-DB-015)
+attendanceSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], function enableUpdateValidators() {
+  if (this.getOptions().runValidators === undefined) {
+    this.setOptions({ runValidators: true });
+  }
+});
+
 // ── Foreign Reference Update Validation (TASK-DB-014) ─────────────────────────
 const { attachReferenceValidation } = require('../utils/referenceValidator');
 attachReferenceValidation(
