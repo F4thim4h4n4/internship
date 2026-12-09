@@ -274,6 +274,18 @@ complaintSchema.post('save', handleDuplicateKeyError);
 complaintSchema.post('insertMany', handleDuplicateKeyError);
 complaintSchema.post('findOneAndUpdate', handleDuplicateKeyError);
 
+// ── Foreign Reference Bounds Validation (TASK-DB-014) ─────────────────────────
+const { attachReferenceValidation } = require('../utils/referenceValidator');
+attachReferenceValidation(complaintSchema, [
+  {
+    field: 'createdBy',
+    ref: 'User',
+    code: 'INVALID_USER_REFERENCE',
+    label: 'reporting user',
+    required: true,
+  },
+]);
+
 // ── Model Export (Hot-Reload Safe) ────────────────────────────────────────────
 const Complaint = mongoose.models.Complaint || mongoose.model('Complaint', complaintSchema);
 

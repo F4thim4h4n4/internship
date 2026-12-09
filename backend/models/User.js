@@ -25,6 +25,7 @@
 
 const mongoose = require('mongoose');
 const bcrypt = require('bcrypt');
+const { attachReferenceValidation } = require('../utils/referenceValidator');
 
 const { Schema } = mongoose;
 
@@ -291,6 +292,25 @@ const handleDuplicateKeyError = (error, doc, next) => {
 userSchema.post('save', handleDuplicateKeyError);
 userSchema.post('insertMany', handleDuplicateKeyError);
 userSchema.post('findOneAndUpdate', handleDuplicateKeyError);
+
+// ── Foreign Reference Bounds Validation (TASK-DB-014) ─────────────────────────
+attachReferenceValidation(userSchema, [
+  { field: 'role', ref: 'Role', code: 'INVALID_ROLE_REFERENCE', label: 'role', required: true },
+  {
+    field: 'department',
+    ref: 'Department',
+    code: 'INVALID_DEPARTMENT_REFERENCE',
+    label: 'department',
+    required: false,
+  },
+  {
+    field: 'profile_photo_file_id',
+    ref: 'File',
+    code: 'INVALID_FILE_REFERENCE',
+    label: 'file',
+    required: false,
+  },
+]);
 
 // ── Model Export (Hot-Reload Safe) ────────────────────────────────────────────
 const User = mongoose.models.User || mongoose.model('User', userSchema);

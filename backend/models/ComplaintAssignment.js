@@ -483,6 +483,36 @@ complaintAssignmentSchema.statics.findByStatus = function (status, filter = {}) 
   return this.find({ ...filter, status: normalized }).sort({ assignedAt: -1, createdAt: -1 });
 };
 
+// ── Foreign Reference Update Validation (TASK-DB-014) ─────────────────────────
+const { attachReferenceValidation } = require('../utils/referenceValidator');
+attachReferenceValidation(
+  complaintAssignmentSchema,
+  [
+    {
+      field: 'complaintId',
+      ref: 'Complaint',
+      code: 'INVALID_COMPLAINT_REFERENCE',
+      label: 'complaint',
+      required: true,
+    },
+    {
+      field: 'assignedTo',
+      ref: 'User',
+      code: 'INVALID_EMPLOYEE_REFERENCE',
+      label: 'assigned employee',
+      required: true,
+    },
+    {
+      field: 'assignedBy',
+      ref: 'User',
+      code: 'INVALID_USER_REFERENCE',
+      label: 'assigning manager',
+      required: true,
+    },
+  ],
+  { attachValidateHook: false, attachUpdateHooks: true }
+);
+
 // ── Model Export (Hot-Reload Safe) ────────────────────────────────────────────
 const ComplaintAssignment =
   mongoose.models.ComplaintAssignment ||

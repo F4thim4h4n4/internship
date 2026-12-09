@@ -25,6 +25,7 @@
 const mongoose = require('mongoose');
 const { Schema } = mongoose;
 const { ROLE_CODES, STANDARD_ROLES } = require('./roles.constants');
+const { attachReferenceValidation } = require('../utils/referenceValidator');
 
 // Pattern for normalized uppercase alphanumeric role codes (e.g. MUNICIPAL_STAFF, ADMIN)
 const ROLE_CODE_REGEX = /^[A-Z0-9_]+$/;
@@ -226,6 +227,17 @@ const handleDuplicateKeyError = (error, doc, next) => {
 roleSchema.post('save', handleDuplicateKeyError);
 roleSchema.post('insertMany', handleDuplicateKeyError);
 roleSchema.post('findOneAndUpdate', handleDuplicateKeyError);
+
+// ── Foreign Reference Bounds Validation (TASK-DB-014) ─────────────────────────
+attachReferenceValidation(roleSchema, [
+  {
+    field: 'permissions',
+    ref: 'Permission',
+    code: 'INVALID_PERMISSION_REFERENCE',
+    label: 'permission',
+    required: false,
+  },
+]);
 
 // ── Model Export (Hot-Reload Safe) ────────────────────────────────────────────
 const Role = mongoose.models.Role || mongoose.model('Role', roleSchema);

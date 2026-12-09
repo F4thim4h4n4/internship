@@ -559,6 +559,29 @@ departmentSchema.post('insertMany', handleDuplicateKeyError);
 departmentSchema.post('findOneAndUpdate', handleDuplicateKeyError);
 departmentSchema.post('updateOne', handleDuplicateKeyError);
 
+// ── Foreign Reference Update Validation (TASK-DB-014) ─────────────────────────
+const { attachReferenceValidation } = require('../utils/referenceValidator');
+attachReferenceValidation(
+  departmentSchema,
+  [
+    {
+      field: 'departmentLead',
+      ref: 'User',
+      code: 'INVALID_EMPLOYEE_REFERENCE',
+      label: 'department lead',
+      required: false,
+    },
+    {
+      field: 'staffMembers',
+      ref: 'User',
+      code: 'INVALID_EMPLOYEE_REFERENCE',
+      label: 'staff member',
+      required: false,
+    },
+  ],
+  { attachValidateHook: false, attachUpdateHooks: true }
+);
+
 // ── Model Export (Hot-Reload Safe) ────────────────────────────────────────────
 const Department = mongoose.models.Department || mongoose.model('Department', departmentSchema);
 

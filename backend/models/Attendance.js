@@ -661,6 +661,29 @@ attendanceSchema.post('save', handleDuplicateKeyError);
 attendanceSchema.post('insertMany', handleDuplicateKeyError);
 attendanceSchema.post('findOneAndUpdate', handleDuplicateKeyError);
 
+// ── Foreign Reference Update Validation (TASK-DB-014) ─────────────────────────
+const { attachReferenceValidation } = require('../utils/referenceValidator');
+attachReferenceValidation(
+  attendanceSchema,
+  [
+    {
+      field: 'employeeId',
+      ref: 'User',
+      code: 'INVALID_EMPLOYEE_REFERENCE',
+      label: 'employee',
+      required: true,
+    },
+    {
+      field: 'verificationDetails.verifiedBy',
+      ref: 'User',
+      code: 'INVALID_EMPLOYEE_REFERENCE',
+      label: 'verifying supervisor',
+      required: false,
+    },
+  ],
+  { attachValidateHook: false, attachUpdateHooks: true }
+);
+
 // ── Model Export (Hot-Reload Safe) ────────────────────────────────────────────
 const Attendance = mongoose.models.Attendance || mongoose.model('Attendance', attendanceSchema);
 

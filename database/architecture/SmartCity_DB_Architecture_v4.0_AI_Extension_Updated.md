@@ -1944,6 +1944,15 @@ Purpose: Stores English/Malayalam citizen chatbot sessions, embedded turn-by-tur
 3. **Safe Production Index Initialization (`backend/seed/ensureIndexes.js`)**:
    - Pre-checks duplicate unique keys via `$group` aggregations without deleting production documents, executes non-destructive `createIndexes()` across all 12 schemas, and avoids destructive `syncIndexes()`.
 
+## 26. Foreign Reference Bounds & Relationships (TASK-DB-014)
+
+### Centralized Validator & Error Middleware (`backend/utils/referenceValidator.js`, `backend/middleware/errorHandler.js`)
+
+- **Relationships Enforced**: `User` (`role -> Role`, `department -> Department`), `Role` (`permissions -> [Permission]`), `Department` (`departmentLead -> User`, `staffMembers -> [User]`), `Complaint` (`createdBy -> User`), `ComplaintAssignment` (`complaintId -> Complaint`, `assignedTo -> User`, `assignedBy -> User`), `FileTracking` (`sourceDepartment/targetDepartment/timeline.department -> Department`, `timeline.updatedBy -> User`, `relatedComplaint -> Complaint`), `Feedback` (`complaintId -> Complaint`, `citizenId -> User`), `Attendance` (`employeeId/verificationDetails.verifiedBy -> User`), `Notification` (`userId -> User`), `AuditLog` (`operator -> User`), and `ChatbotSession` (`citizenId -> User`, `ticketId -> Complaint`).
+- **Cycle-Free Lazy Lookup**: Models resolve lazily via `mongoose.models[ref]` or dynamic `require()` inside async validators with per-pass lookup deduplication, avoiding circular imports and skipping null/unchanged fields.
+- **Create & Query Update Coverage**: Validates document operations via `pre('validate')` / `pre('save')` AND query updates (`findOneAndUpdate`, `findByIdAndUpdate`, `updateOne`, `updateMany`, `replaceOne`, `findOneAndReplace`) across `$set`, `$setOnInsert`, `$unset`, `$push`, and `$addToSet`.
+- **Consistent API Errors**: Rejects nonexistent or malformed foreign keys with `ReferenceValidationError` (`{ success: false, message, field, code }`) mapped by `errorHandler` to HTTP `404` / `400` without returning HTTP `500` or exposing database internals.
+
 
 
 

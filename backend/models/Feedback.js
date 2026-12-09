@@ -302,6 +302,29 @@ feedbackSchema.post('save', handleDuplicateKeyError);
 feedbackSchema.post('insertMany', handleDuplicateKeyError);
 feedbackSchema.post('findOneAndUpdate', handleDuplicateKeyError);
 
+// ── Foreign Reference Update Validation (TASK-DB-014) ─────────────────────────
+const { attachReferenceValidation } = require('../utils/referenceValidator');
+attachReferenceValidation(
+  feedbackSchema,
+  [
+    {
+      field: 'complaintId',
+      ref: 'Complaint',
+      code: 'INVALID_COMPLAINT_REFERENCE',
+      label: 'complaint',
+      required: true,
+    },
+    {
+      field: 'citizenId',
+      ref: 'User',
+      code: 'INVALID_USER_REFERENCE',
+      label: 'citizen user',
+      required: true,
+    },
+  ],
+  { attachValidateHook: false, attachUpdateHooks: true }
+);
+
 // ── Model Export (Hot-Reload Safe) ────────────────────────────────────────────
 const Feedback = mongoose.models.Feedback || mongoose.model('Feedback', feedbackSchema);
 

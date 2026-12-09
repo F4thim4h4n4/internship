@@ -630,6 +630,50 @@ fileTrackingSchema.post('save', handleDuplicateKeyError);
 fileTrackingSchema.post('insertMany', handleDuplicateKeyError);
 fileTrackingSchema.post('findOneAndUpdate', handleDuplicateKeyError);
 
+// ── Foreign Reference Update Validation (TASK-DB-014) ─────────────────────────
+const { attachReferenceValidation } = require('../utils/referenceValidator');
+attachReferenceValidation(
+  fileTrackingSchema,
+  [
+    {
+      field: 'sourceDepartment',
+      ref: 'Department',
+      code: 'INVALID_DEPARTMENT_REFERENCE',
+      label: 'source department',
+      required: true,
+    },
+    {
+      field: 'targetDepartment',
+      ref: 'Department',
+      code: 'INVALID_DEPARTMENT_REFERENCE',
+      label: 'target department',
+      required: true,
+    },
+    {
+      field: 'relatedComplaint',
+      ref: 'Complaint',
+      code: 'INVALID_COMPLAINT_REFERENCE',
+      label: 'complaint',
+      required: false,
+    },
+    {
+      field: 'timeline.department',
+      ref: 'Department',
+      code: 'INVALID_DEPARTMENT_REFERENCE',
+      label: 'timeline department',
+      required: false,
+    },
+    {
+      field: 'timeline.updatedBy',
+      ref: 'User',
+      code: 'INVALID_EMPLOYEE_REFERENCE',
+      label: 'updating employee',
+      required: false,
+    },
+  ],
+  { attachValidateHook: false, attachUpdateHooks: true }
+);
+
 // ── Model Export (Hot-Reload Safe) ────────────────────────────────────────────
 const FileTracking =
   mongoose.models.FileTracking || mongoose.model('FileTracking', fileTrackingSchema);

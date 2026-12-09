@@ -887,6 +887,29 @@ chatbotSessionSchema.statics.MESSAGE_ROLES = MESSAGE_ROLES;
 chatbotSessionSchema.statics.MESSAGE_STATUSES = MESSAGE_STATUSES;
 chatbotSessionSchema.statics.DEFAULT_RETENTION_DAYS = DEFAULT_RETENTION_DAYS;
 
+// ── Foreign Reference Update Validation (TASK-DB-014) ─────────────────────────
+const { attachReferenceValidation } = require('../utils/referenceValidator');
+attachReferenceValidation(
+  chatbotSessionSchema,
+  [
+    {
+      field: 'citizenId',
+      ref: 'User',
+      code: 'INVALID_USER_REFERENCE',
+      label: 'citizen user',
+      required: false,
+    },
+    {
+      field: 'ticketId',
+      ref: 'Complaint',
+      code: 'INVALID_COMPLAINT_REFERENCE',
+      label: 'complaint',
+      required: false,
+    },
+  ],
+  { attachValidateHook: false, attachUpdateHooks: true }
+);
+
 const ChatbotSession =
   mongoose.models.ChatbotSession ||
   mongoose.model('ChatbotSession', chatbotSessionSchema);

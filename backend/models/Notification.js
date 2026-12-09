@@ -352,6 +352,22 @@ notificationSchema.statics.findByType = function (type, filter = {}) {
   return this.find({ ...filter, type: normalized }).sort({ createdAt: -1 });
 };
 
+// ── Foreign Reference Update Validation (TASK-DB-014) ─────────────────────────
+const { attachReferenceValidation } = require('../utils/referenceValidator');
+attachReferenceValidation(
+  notificationSchema,
+  [
+    {
+      field: 'userId',
+      ref: 'User',
+      code: 'INVALID_USER_REFERENCE',
+      label: 'user',
+      required: true,
+    },
+  ],
+  { attachValidateHook: false, attachUpdateHooks: true }
+);
+
 // ── Model Export (Hot-Reload Safe) ────────────────────────────────────────────
 const Notification =
   mongoose.models.Notification || mongoose.model('Notification', notificationSchema);
