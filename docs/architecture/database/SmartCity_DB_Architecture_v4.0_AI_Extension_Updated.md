@@ -1187,6 +1187,8 @@ erDiagram
     ROLES }o--o{ PERMISSIONS : grants
     DEPARTMENTS ||--o{ DEPARTMENT_MEMBERS : contains
     DEPARTMENTS }o--|| USERS : headed_by
+    DEPARTMENTS }o--o{ USERS : assigns_staff
+    DEPARTMENTS |o--o{ USERS : primary_department
 
     USERS ||--o{ COMPLAINTS : submits
     WARDS ||--o{ COMPLAINTS : receives
@@ -1479,3 +1481,473 @@ New AI collections:
 | File uploads and downloadable documents | Partial: `files` existed but frontend-specific roles were not documented. | Extended `files` with file role, owner, related entity, storage key, MIME type, checksum, public access, and indexes. | Complaint attachments, proof photos, receipts, report exports, directory downloads, and profile photos need common metadata and access control. | Frontend Complaint, Resolution, Directory, Reports, and Profile workflows; SRS Database/API sections. |
 
 Final assessment: with the additions in this v4.0 corrected version, the MongoDB architecture supports the AI architecture, frontend architecture, and SRS requirements for Gemini chatbot, RAG, ticketing, file tracking, public directories, complaint workflows, staff worklists, face attendance, liveness, consent, fallback, audit, error handling, security, retention, notification, reporting, settings, and human review while preserving existing collections and backward compatibility.
+
+## 15. RBAC Permissions Collection & Authorization Architecture (TASK-DB-003)
+
+### Collection: `permissions`
+
+Purpose: Stores centralized, granular RBAC permissions governing municipal modules and API routes, referenced by `roles.permissions`.
+
+```javascript
+{
+  _id: ObjectId,
+  permissionName: String,     // Unique lowercase "<resource>.<action>", e.g. "complaints.read"
+  description: String,
+  resource: String,           // Normalized resource key, e.g. "complaints"
+  resourcePath: String,       // Route path starting with "/", e.g. "/api/complaints"
+  module: String,             // Municipal module name
+  actions: {
+    create: Boolean,
+    read: Boolean,
+    update: Boolean,
+    delete: Boolean
+  },
+  isActive: Boolean,          // Default: true
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+Indexes:
+
+```javascript
+db.permissions.createIndex({ permissionName: 1 }, { unique: true })
+db.permissions.createIndex({ module: 1, isActive: 1 })
+db.permissions.createIndex({ resource: 1, isActive: 1 })
+```
+
+### Permission Naming & CRUD Action Conventions
+
+- Identifiers strictly follow lowercase `<resource>.<action>` notation matching `/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/` (e.g., `complaints.create`, `complaints.read`, `complaints.update`, `attendance.read`, `attendance.mark`, `users.manage`, `roles.manage`, `permissions.manage`).
+- `actions` accepts only strict boolean values for `create`, `read`, `update`, and `delete`; arbitrary action keys or non-boolean CRUD values are rejected at validation time.
+
+### Baseline System Modules & Permissions (`backend/config/permissions.js`)
+
+| Module | Permission Identifiers |
+| --- | --- |
+| Citizen Assistance | `citizen_services.read`, `complaints.track`, `feedback.create`, `feedback.read`, `file_tracking.track` |
+| Complaint Management | `complaints.create`, `complaints.read`, `complaints.update`, `complaints.assign`, `complaints.delete` |
+| Municipal File Tracking | `file_tracking.create`, `file_tracking.read`, `file_tracking.update`, `file_tracking.assign` |
+| Staff Management | `staff.read`, `staff.create`, `staff.update`, `staff.manage` |
+| Smart Attendance Management | `attendance.mark`, `attendance.read_own`, `attendance.read`, `attendance.manage`, `attendance.reports` |
+| User Management | `users.read`, `users.create`, `users.update`, `users.manage` |
+| Role and Permission Management | `roles.read`, `roles.create`, `roles.update`, `roles.manage`, `permissions.read`, `permissions.manage` |
+| Admin Dashboard | `admin_dashboard.read`, `admin_dashboard.stats`, `system_settings.manage` |
+
+### Role-to-Permission Relationship & Migration from TASK-DB-002
+
+- **Schema Relationship**: `roles.permissions` is an array of unique `ObjectId` references (`ref: 'Permission'`) implementing `ROLES }o--o{ PERMISSIONS : grants`.
+- **Role Boundaries (`backend/config/rolePermissions.js`)**:
+  - `CITIZEN`: Receives citizen-facing permissions only (`citizen_services.read`, `complaints.create`, `complaints.read`, `complaints.track`, `feedback.create`, `feedback.read`, `file_tracking.track`).
+  - `MUNICIPAL_STAFF`: Receives staff operational permissions (assigned complaint handling, file tracking updates, personal attendance marking/viewing).
+  - `DEPARTMENT_OFFICER`: Receives staff permissions plus departmental assignment, staff viewing, and department attendance reporting.
+  - `ADMIN` and `SUPER_ADMIN`: Receive administrative permissions across modules.
+- **Safe Migration (`backend/seed/migrateRolePermissions.js`)**:
+  - Reads raw `roles` documents bypassing Mongoose `ObjectId` casting on legacy TASK-DB-002 string arrays.
+  - Translates known legacy strings (e.g., `complaints:create`, `attendance:mark`) via `LEGACY_PERMISSION_BRIDGE` to active `Permission` `ObjectId`s.
+  - Preserves unmapped custom string permissions in `roles.legacyPermissions` (`select: false`) without data loss.
+
+### Seeding & Database Initialization Sequence
+
+1. Connect to MongoDB (`MONGODB_URI`).
+2. Seed standard roles (`backend/seed/seedRoles.js`).
+3. Seed baseline permissions via idempotent `findOneAndUpdate` + `upsert: true` keyed on `permissionName` (`backend/seed/seedPermissions.js`), preserving custom permissions.
+4. Run non-destructive legacy role-permission migration (`backend/seed/migrateRolePermissions.js`).
+5. Map baseline `Permission` `ObjectId`s onto standard roles (`mapPermissionsToRoles`), validating active references and preventing duplicates.
+6. Orchestrated safely via `backend/seed/initDatabase.js` with an in-process single-run guard.
+
+### Route-to-Permission Mapping & Authorization Middleware
+
+- **Route Mapping (`backend/config/routePermissions.js`)**: Centralizes HTTP method + API route path to `permissionName` lookups (e.g., `GET /api/complaints -> complaints.read`, `POST /api/complaints -> complaints.create`, `POST /api/attendance/mark -> attendance.mark`, `GET /api/users -> users.read`, `GET /api/roles -> roles.read`, `GET /api/permissions -> permissions.read`).
+- **Middleware (`backend/middleware/authorizePermission.js`)**:
+  - Returns `401 Unauthorized` when `req.user` is missing.
+  - Resolves and populates the user's assigned `Role` from MongoDB (never trusting client headers or body fields).
+  - Verifies both `role.isActive === true` and matched `permission.isActive === true`.
+  - Returns `403 Forbidden` when the role/permission is missing, inactive, or lacks the required grant.
+
+### Integrity Validations
+
+- Unique index on `permissions.permissionName` and `roles.name` / `roles.code` with `E11000` duplicate-key error middleware.
+- Duplicate `Permission` `ObjectId` references inside a single `Role.permissions` array are rejected at validation time.
+- `Role.validatePermissionReferences()` verifies referenced `Permission` documents exist and are active before persistence.
+
+## 16. Department Schema and Employee Mapping (TASK-DB-004)
+
+### Collection: `departments`
+
+Purpose: Maintains municipal department definitions, assigned department leads, staff member allocations, and operational active status.
+
+```javascript
+{
+  _id: ObjectId,
+  departmentName: String,     // Required, trimmed, case-insensitive unique
+  departmentCode: String,     // Required, trimmed, uppercase, unique (e.g. "HEALTH")
+  description: String,
+  departmentLead: ObjectId,   // Optional ref -> users (active eligible staff user)
+  staffMembers: [ObjectId],   // Array of unique refs -> users (active eligible staff users)
+  isActive: Boolean,          // Default: true
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### User-to-Department Relationship (`users.department`)
+
+- `users.department`: Optional `ObjectId` reference (`ref: 'Department'`, `default: null`, indexed) with virtual `department_id` alias.
+- Remains `null` for citizens and unassigned users; synchronized automatically when staff are added/removed or assigned as department lead via `Department` instance methods (using MongoDB transactions where supported).
+- Existing user documents remain backward-compatible without requiring destructive backfills.
+
+### Validation Rules
+
+- `departmentName`: Required, trimmed, 2–120 chars; case-insensitive uniqueness enforced via collation `{ locale: 'en', strength: 2 }`.
+- `departmentCode`: Required, trimmed, uppercase, 2–40 chars matching `/^[A-Z][A-Z0-9_]*$/`.
+- `departmentLead` & `staffMembers`: Must reference existing, active `User` documents with `employment_status === 'active'` and an eligible staff role (`MUNICIPAL_STAFF`, `DEPARTMENT_OFFICER`, `ADMIN`, `ADMINISTRATOR`, `STAFF`); citizens are strictly rejected.
+- `staffMembers`: Duplicate `User` `ObjectId` references are rejected.
+- Inactive departments (`isActive: false`) cannot receive new staff assignments or department lead assignments.
+- MongoDB `E11000` duplicate-key errors on `departmentName` and `departmentCode` are caught and transformed cleanly.
+
+### Query Middleware & Helper Methods (`backend/models/Department.js`)
+
+- **Query Middleware**: `find`, `findOne`, and `countDocuments` automatically filter `{ isActive: true }` unless `isActive` is explicitly specified or `{ includeInactive: true }` is passed in query options.
+- **Static Helpers**: `findActiveDepartments()`, `findByDepartmentCode(code)`, `findDepartmentWithStaff(id)`, `findDepartmentWithLead(id)`, `findDepartmentsByStaff(userId)`, and `validateEligibleStaffUser(userId)`.
+- **Instance Helpers**: `addStaff(userId)`, `removeStaff(userId)`, and `assignDepartmentLead(userId)`.
+
+### Indexing Strategy
+
+```javascript
+db.departments.createIndex({ departmentCode: 1 }, { unique: true })
+db.departments.createIndex({ departmentName: 1 }, { unique: true, collation: { locale: 'en', strength: 2 }, name: 'idx_department_name_unique_ci' })
+db.departments.createIndex({ departmentLead: 1 }, { sparse: true })
+db.departments.createIndex({ staffMembers: 1 })
+db.departments.createIndex({ isActive: 1 })
+db.departments.createIndex({ isActive: 1, departmentCode: 1 })
+```
+
+### Primary Municipal Departments Seed (`backend/seed/departmentSeeder.js`)
+
+Idempotently upserts 6 baseline departments keyed on `departmentCode` via `findOneAndUpdate` + `$setOnInsert` (`ADMIN`, `HEALTH`, `ENGINEERING`, `REVENUE`, `SANITATION`, `PUBLIC_WORKS`) while preserving existing leads, staff allocations, and custom fields.
+
+## 17. Complaint Schema Core Implementation (TASK-DB-005)
+
+### Collection: `complaints` (`backend/models/Complaint.js`)
+
+Purpose: Stores citizen-submitted municipal complaints with category, description, creator linkage, status lifecycle, optional geolocation, and attachment URI references.
+
+```javascript
+{
+  _id: ObjectId,
+  category: String,          // Required, trimmed (2–100 chars)
+  description: String,       // Required, trimmed (10–2000 chars)
+  createdBy: ObjectId,       // Required ref -> users
+  status: Enum("Open", "In Progress", "Resolved"), // Default: "Open"
+  location: {                // Optional subdocument
+    latitude: Number,        // -90 to 90
+    longitude: Number        // -180 to 180
+  },
+  attachments: [String],     // URI/storage path strings (no inline binary/data URIs)
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Schema Options & Validation Rules
+
+- `strict: true`, `timestamps: true`, `versionKey: false`, `collection: 'complaints'`.
+- `category` and `description` are trimmed and reject empty/whitespace-only strings.
+- `status` uses strict enum validation (`Open`, `In Progress`, `Resolved`), defaulting to `Open`.
+- `location` is optional; when provided, both `latitude` (`-90..90`) and `longitude` (`-180..180`) must be finite numbers.
+- `attachments` validates non-empty URI/storage path strings (max 500 chars) and rejects inline `data:` binary payloads.
+
+### Indexes
+
+```javascript
+db.complaints.createIndex({ createdBy: 1 })
+db.complaints.createIndex({ status: 1 })
+db.complaints.createIndex({ createdBy: 1, status: 1, createdAt: -1 })
+db.complaints.createIndex({ status: 1, createdAt: -1 })
+db.complaints.createIndex({ category: 1, status: 1 })
+```
+
+## 18. Complaint Assignment Schema Implementation (TASK-DB-006)
+
+### Collection: `complaint_assignments` (`backend/models/ComplaintAssignment.js`)
+
+Purpose: Tracks complaint-to-employee assignments, dispatching managers, assignment timestamps, and full reassignment history without overwriting prior records.
+
+```javascript
+{
+  _id: ObjectId,
+  complaintId: ObjectId,     // Required ref -> complaints
+  assignedTo: ObjectId,      // Required ref -> users (active authorized staff)
+  assignedBy: ObjectId,      // Required ref -> users (active authorized manager/dispatcher)
+  assignedAt: Date,          // Default: Date.now
+  status: Enum("assigned", "accepted", "in_progress", "resolved", "reassigned", "cancelled"), // Default: "assigned"
+  kanban_column: Enum("assigned", "in_progress", "resolved"),
+  priority: Enum("low", "normal", "high", "urgent"),
+  assigned_department_id: ObjectId,
+  accepted_at: Date,
+  due_at: Date,
+  completed_at: Date,
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Pre-Save Validation & RBAC Rules
+
+- Async `pre('save')` middleware verifies:
+  1. `complaintId` exists in `complaints`.
+  2. `assignedTo` exists in `users`, is active (`isActive !== false`, `employment_status === 'active'`), and holds an authorized staff role (`MUNICIPAL_STAFF`, `DEPARTMENT_OFFICER`, `ADMIN`, `ADMINISTRATOR`, `STAFF`).
+  3. `assignedBy` exists in `users`, is active, and holds an authorized manager/dispatcher role (`DEPARTMENT_OFFICER`, `ADMIN`, `ADMINISTRATOR`, `SUPER_ADMIN`).
+- Citizens and ordinary staff cannot act as dispatchers (`assignedBy`), and citizens cannot be assigned complaints (`assignedTo`).
+
+### Indexes & History Queries
+
+```javascript
+db.complaint_assignments.createIndex({ complaintId: 1 })
+db.complaint_assignments.createIndex({ assignedTo: 1 })
+db.complaint_assignments.createIndex({ assignedBy: 1 })
+db.complaint_assignments.createIndex({ status: 1 })
+db.complaint_assignments.createIndex({ complaintId: 1, assignedAt: -1 })
+db.complaint_assignments.createIndex({ assignedTo: 1, status: 1, assignedAt: -1 })
+db.complaint_assignments.createIndex({ assignedBy: 1, assignedAt: -1 })
+```
+
+- Static helpers: `getAssignmentHistory(complaintId, { sort, populateUsers })`, `findByComplaint()`, `findByAssignee()`, `findByAssigner()`, `findByStatus()`.
+- Chainable query helpers: `.byComplaint()`, `.byAssignee()`, `.byAssigner()`, `.byStatus()`, `.newestFirst()`.
+
+## 19. File Tracking and Progress Steps Schema Implementation (TASK-DB-007)
+
+### Collection: `file_tracking` (`backend/models/FileTracking.js`)
+
+Purpose: Tracks official municipal files across department transfers with sequential tracking numbers, source/target department references, current status, embedded chronological progress timeline, and optional file metadata.
+
+```javascript
+{
+  _id: ObjectId,
+  trackingNumber: String,      // Unique auto-generated MUN-FILE-YYYY-NNNNN
+  sourceDepartment: ObjectId,  // Required ref -> departments
+  targetDepartment: ObjectId,  // Required ref -> departments (must differ from sourceDepartment)
+  transferDate: Date,          // Default: Date.now
+  currentStatus: Enum("Created", "Submitted", "Under Review", "Forwarded", "Approved", "Rejected", "Completed", "On Hold"), // Default: "Created"
+  timeline: [
+    {
+      department: ObjectId,    // Required ref -> departments
+      status: String,          // Workflow status enum
+      remarks: String,
+      updatedBy: ObjectId,     // Optional ref -> users
+      timestamp: Date,         // Non-decreasing chronological order
+      fromDepartment: ObjectId,// Required on Forwarded steps
+      toDepartment: ObjectId   // Required on Forwarded steps
+    }
+  ],
+  metadata: {
+    fileTitle: String,
+    fileDescription: String,
+    fileType: String,
+    referenceNumber: String,
+    attachments: [String]      // URI/path strings only (no inline binary/data URIs)
+  },
+  relatedComplaint: ObjectId,  // Optional ref -> complaints
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Validations, Sequencing & Indexes
+
+- Atomic counter generation (`counters` collection) prevents tracking number collisions during concurrent creation.
+- Timeline validation enforces non-decreasing timestamps, valid initial status (`Created` or `Submitted`), `fromDepartment != toDepartment` on `Forwarded` steps, no transitions out of terminal `Completed`/`Rejected` states, and strict equality between `currentStatus` and the latest timeline entry.
+- Indexes: unique `trackingNumber`, `sourceDepartment`, `targetDepartment`, `currentStatus`, `transferDate`, `{ targetDepartment: 1, currentStatus: 1, transferDate: -1 }`, `{ sourceDepartment: 1, transferDate: -1 }`, and `{ 'timeline.department': 1, 'timeline.timestamp': -1 }`.
+
+## 20. Citizen Feedback Schema Implementation (TASK-DB-008)
+
+### Collection: `feedback` (`backend/models/Feedback.js`)
+
+Purpose: Collects satisfaction ratings (1–5) and optional comments from citizens after their complaints reach an eligible resolved/closed status.
+
+```javascript
+{
+  _id: ObjectId,
+  complaintId: ObjectId,     // Required, unique ref -> complaints
+  citizenId: ObjectId,       // Required ref -> users (must match complaint.createdBy)
+  rating: Number,            // Required integer 1..5
+  description: String,       // Optional, trimmed (max 1000 chars)
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Eligibility, Ownership & Integrity Rules
+
+- `rating` strictly enforces integer values between `1` and `5` (rejects decimals, strings, `<1`, `>5`, and missing ratings).
+- `pre('save')` verifies the referenced complaint exists and has status `Resolved` or `Closed` (rejecting `Open` and `In Progress` complaints), verifies the citizen exists and is active, confirms `citizenId === complaint.createdBy`, and checks `$locals.authenticatedUserId` when supplied to prevent client spoofing.
+- Indexes: unique `{ complaintId: 1 }` (one feedback per complaint), `{ citizenId: 1 }`, `{ rating: 1 }`, `{ citizenId: 1, createdAt: -1 }`, and `{ rating: 1, createdAt: -1 }`.
+
+## 21. Staff Attendance Schema Implementation (TASK-DB-009)
+
+### Collection: `attendance` (`backend/models/Attendance.js`)
+
+Purpose: Records municipal staff punch-in and punch-out sessions, GPS coordinates, verification method, explicit biometric consent status, and verification metadata without storing raw biometric images or embeddings.
+
+```javascript
+{
+  _id: ObjectId,
+  employeeId: ObjectId,        // Required ref -> users (active authorized staff; citizens rejected)
+  punchIn: Date,               // Required UTC timestamp (clock-skew tolerance: 5 minutes)
+  punchOut: Date,              // Optional (default: null; must be > punchIn when set)
+  attendanceDate: Date,        // UTC midnight (00:00:00.000Z) derived from punchIn
+  location: {                  // Optional subdocument
+    latitude: Number,          // -90 to 90
+    longitude: Number          // -180 to 180
+  },
+  verificationType: Enum("face", "manual", "device_card", "supervisor_override"),
+  biometricConsent: Boolean,   // Required, default: false (must be true for "face")
+  verificationDetails: {       // Optional metadata subdocument (no raw images/embeddings)
+    verifiedAt: Date,
+    verifiedBy: ObjectId,      // Ref -> users (authorized supervisor for manual/override)
+    remarks: String,
+    confidenceScore: Number    // 0..1
+  },
+  shift_id: ObjectId,          // Default: null (supports multi-shift policies)
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Integrity, Consent & Indexing
+
+- Uses the official architecture enum (`face`, `manual`, `device_card`, `supervisor_override`), rejecting `'GPS'` alone as identity verification.
+- Requires `biometricConsent: true` for `face` verification; requires authorized supervisor `verifiedBy !== employeeId` and non-empty remarks/fallback reason for `manual` / `supervisor_override`.
+- Indexes:
+  - Partial unique active session index: `{ employeeId: 1 }` with `partialFilterExpression: { punchOut: null }` (`idx_unique_active_attendance_session`)
+  - Shift-aware daily unique index: `{ employeeId: 1, attendanceDate: 1, shift_id: 1 }` (`idx_unique_employee_daily_shift_attendance`)
+  - History & reporting indexes: `{ employeeId: 1, punchIn: -1 }`, `{ attendanceDate: 1 }`, `{ verificationType: 1, attendanceDate: -1 }`.
+
+## 22. System Notification Schema Implementation (TASK-DB-010)
+
+### Collection: `notifications` (`backend/models/Notification.js`)
+
+Purpose: Stores system-generated notifications for citizens, municipal staff, department officers, and administrators with read/unread tracking, filtering, and AI operational traceability.
+
+```javascript
+{
+  _id: ObjectId,
+  userId: ObjectId,          // Required ref -> users (all roles supported)
+  title: String,             // Required, trimmed (2–150 chars)
+  message: String,           // Required, trimmed (2–1000 chars)
+  isRead: Boolean,           // Required, default: false
+  readAt: Date,              // Default: null (synced when marked read/unread)
+  type: Enum("complaint_update", "complaint_assignment", "file_tracking", "attendance_alert", "ai_review", "feedback", "system"),
+  channel: Enum("in_app", "email", "sms", "push"),
+  relatedEntityType: Enum("Complaint", "ComplaintAssignment", "FileTracking", "Attendance", "Feedback", "User", "Department"),
+  relatedEntityId: ObjectId,
+  source_system: String,
+  event_type: String,
+  severity: Enum("info", "warning", "critical"),
+  review_queue_id: ObjectId,
+  ai_audit_log_id: ObjectId,
+  correlation_id: String,
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Indexes & Query Helpers
+
+- Unread & feed retrieval indexes: `{ userId: 1 }`, `{ isRead: 1 }`, `{ userId: 1, isRead: 1, createdAt: -1 }`, `{ userId: 1, type: 1, createdAt: -1 }`.
+- Operational traceability indexes: `{ source_system: 1, createdAt: -1 }`, `{ event_type: 1, createdAt: -1 }`, `{ review_queue_id: 1 }` (sparse), `{ correlation_id: 1 }` (sparse).
+- Helpers: `findByUser()`, `findUnreadByUser()`, `countUnreadByUser()`, `markAsRead()`, `markAllAsRead()`, `findByType()`, and instance `markRead()` / `markUnread()`.
+
+## 23. Audit Log Schema Implementation (TASK-DB-011)
+
+### Collection: `audit_logs` (`backend/models/AuditLog.js`)
+
+Purpose: Append-only, immutable audit trail recording operator actions, accessed endpoints, HTTP methods, sanitized event payloads, validated client IP addresses, and optional user-agent/correlation metadata.
+
+```javascript
+{
+  _id: ObjectId,
+  operator: ObjectId,          // Ref -> users (required unless isSystemEvent === true)
+  isSystemEvent: Boolean,      // Default: false
+  action: String,              // Required, uppercase trimmed (/^[A-Z][A-Z0-9_]*$/)
+  endpoint: String,            // Required, trimmed route path starting with "/"
+  method: Enum("GET", "POST", "PUT", "PATCH", "DELETE"),
+  timestamp: Date,             // Required, default: Date.now (immutable)
+  eventPayload: Mixed,         // Auto-sanitized (redacts credentials, tokens, PII/biometrics, binary buffers)
+  ipAddress: String,           // Required, IPv4/IPv6 validated via net.isIP or "unknown"
+  userAgent: String,           // Optional, max 512 chars
+  correlationId: String        // Optional trace/request correlation identifier
+}
+```
+
+### Append-Only Immutability, Indexes & Query Helpers
+
+- **Immutability**: Schema configured with `timestamps: false`, `strict: true`, `immutable: true` on all paths, `pre('save')` rejecting `!this.isNew`, query middleware rejecting `updateOne`, `updateMany`, `findOneAndUpdate`, `replaceOne`, `findOneAndReplace`, `deleteOne`, `deleteMany`, `findOneAndDelete`, `findOneAndRemove`, and document `pre('deleteOne', { document: true, query: false })` blocking deletion.
+- **Indexes**: `{ operator: 1, timestamp: -1 }`, `{ action: 1, timestamp: -1 }`, `{ endpoint: 1, method: 1, timestamp: -1 }`, `{ timestamp: -1 }`, `{ ipAddress: 1, timestamp: -1 }`, `{ correlationId: 1 }` (`sparse: true`).
+- **Helpers**: `findByOperator()`, `findByAction()`, `findByEndpoint()`, `findByDateRange()`, `logEvent()`, `sanitizePayload()`, and `extractClientIp(req)`.
+
+## 24. Chatbot Session Schema Implementation (TASK-DB-012)
+
+### Collection: `chatbot_sessions` (`backend/models/ChatbotSession.js`)
+
+Purpose: Stores English/Malayalam citizen chatbot sessions, embedded turn-by-turn messages, AI token usage metrics, RAG document references, and server-calculated TTL expiration (`CHATBOT_SESSION_RETENTION_DAYS`, default `180` days / 6 months).
+
+```javascript
+{
+  _id: ObjectId,
+  sessionId: String,           // Required, unique, immutable server-generated identifier ("CHAT-<uuid>")
+  citizenId: ObjectId,         // Ref -> users (required unless isAnonymous === true)
+  isAnonymous: Boolean,        // Default: false
+  messages: [
+    {
+      role: Enum("user", "assistant", "system"),
+      queryMessage: String,    // Required for user role (English/Malayalam Unicode safe, sanitized)
+      aiResponse: String,      // Required for assistant role (English/Malayalam Unicode safe, sanitized)
+      timestamp: Date,
+      language: Enum("en", "ml"),
+      status: Enum("Pending", "Completed", "Failed"),
+      tokenUsage: { promptTokens: Number, completionTokens: Number, totalTokens: Number },
+      ragSources: [{ documentPath: String, documentName: String, pageNumber: Number, chunkId: String, retrievedAt: Date }]
+    }
+  ],
+  tokenUsage: { promptTokens: Number, completionTokens: Number, totalTokens: Number },
+  ragSources: [{ documentPath: String, documentName: String, pageNumber: Number, chunkId: String, retrievedAt: Date }],
+  language: Enum("en", "ml"),
+  channel: Enum("web", "mobile", "kiosk", "staff_portal", "api"),
+  status: Enum("active", "closed", "escalated", "expired"),
+  isActive: Boolean,
+  startedAt: Date,
+  lastActivityAt: Date,
+  expiresAt: Date,             // TTL target calculated on server
+  ticketId: ObjectId,          // Optional ref -> complaints
+  correlationId: String
+}
+```
+
+### TTL Retention, Indexes & Atomic Helpers
+
+- **TTL Index**: `{ expiresAt: 1 }` with `{ expireAfterSeconds: 0 }` applied at session level (not individual message timestamps), aligned with the six-month retention policy (`180` days default via `CHATBOT_SESSION_RETENTION_DAYS`). Application queries explicitly reject `expiresAt <= now`, `isActive: false`, and `status: 'expired'`.
+- **Indexes**: `{ sessionId: 1 }` (`unique: true`), `{ citizenId: 1 }`, `{ lastActivityAt: -1 }`, `{ expiresAt: 1 }` (`expireAfterSeconds: 0`), `{ citizenId: 1, lastActivityAt: -1 }`, `{ status: 1, lastActivityAt: -1 }`, `{ correlationId: 1 }` (`sparse: true`).
+- **Helpers**: `createSession()`, `findBySessionId()`, `findSessionsByCitizen()`, `findLatestSessionsByCitizen()`, `findActiveSessions()`, `appendUserMessage()`, `appendAssistantResponse()`, `isSessionExpired()`, `getChronologicalMessages()`, and `toCitizenSafeJSON()`.
+
+## 25. Database Indexing & Geospatial Optimization (TASK-DB-013)
+
+### Unique, Compound, TTL & Geospatial (`2dsphere`) Standards
+
+1. **Unique Identifier Enforcement**:
+   - `users`: Unique index `{ email: 1 }` (trimmed, lowercased, regex-validated). Removed duplicate field-level `sparse: true` declarations on `phone`, `aadhaar_hash`, and `employee_code` so single-field definitions match explicit schema indexes cleanly.
+   - `file_tracking`: Unique index `{ trackingNumber: 1 }` + sparse `{ relatedComplaint: 1 }` index for complaint-linked lookups.
+2. **GeoJSON `2dsphere` Geospatial Indexing (`complaints` & `attendance`)**:
+   - Both collections use canonical GeoJSON Point `location` (`{ type: "Point", coordinates: [longitude, latitude] }`) indexed with `{ location: "2dsphere" }` (`sparse: true` so non-GPS/manual entries omit `location` safely).
+   - Shared helper [geoLocation.js](file:///C:/Users/Fathima%20hana%20HS/Documents/internship/internship/backend/utils/geoLocation.js) enforces longitude `[-180, 180]`, latitude `[-90, 90]`, normalizes legacy `{ latitude, longitude }` inputs while maintaining `latitude`/`longitude` virtuals, and backs `findNear()`, `findWithinRadius()`, and `findWithinGeometry()`.
+3. **Safe Production Index Initialization (`backend/seed/ensureIndexes.js`)**:
+   - Pre-checks duplicate unique keys via `$group` aggregations without deleting production documents, executes non-destructive `createIndexes()` across all 12 schemas, and avoids destructive `syncIndexes()`.
+
+
+
+
+
+
+
+
