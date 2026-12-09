@@ -10,7 +10,8 @@
     "seed:departments": "node seed/departmentSeeder.js",
     "seed:admin": "node seed/seedAdmin.js",
     "db:init": "node seed/initDatabase.js",
-    "db:indexes": "node seed/ensureIndexes.js"
+    "db:indexes": "node seed/ensureIndexes.js",
+    "db:analyze": "node scripts/analyzeQueryPlans.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

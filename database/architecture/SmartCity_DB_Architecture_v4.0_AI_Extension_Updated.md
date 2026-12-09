@@ -1962,6 +1962,12 @@ Purpose: Stores English/Malayalam citizen chatbot sessions, embedded turn-by-tur
 - **Geographic Coordinates & Municipal Bounds (`coordinateValidator.js`, `municipalBoundaryValidator.js`)**: Enforces finite WGS84 bounds (`latitude` `-90..90`, `longitude` `-180..180`) across `Complaint.location` and `Attendance.location`. Because official municipal boundary coordinates are not defined in the architecture specification, municipal boundary verification currently defaults to `COORDINATE_RANGE_ONLY` mode and automatically activates bounding-box (`MUNICIPAL_BOUNDARY_MIN_LAT`..`MAX_LNG`) or ray-casting GeoJSON polygon (`MUNICIPAL_BOUNDARY_POLYGON_JSON`) checks once configured.
 - **Text Sanity & Update Validation (`textSanityValidator.js`)**: Preserves legitimate Malayalam and English Unicode text while rejecting whitespace-only strings and type errors, enforces `runValidators: true` on `findOneAndUpdate`/`updateOne`/`updateMany`, and maps Mongoose `ValidationError` via `errorHandler` into `{ success: false, message: "Validation failed", field, code: "VALIDATION_ERROR", errors: [{ field, message }] }`.
 
+## 28. Query Optimization & Explain Analysis (TASK-DB-016)
+
+- **Query Analyzer (`backend/utils/database/queryAnalyzer.js` & `backend/scripts/analyzeQueryPlans.js`)**: Runs `.explain('executionStats' | 'queryPlanner' | 'allPlansExecution')` across queries and aggregations (`$cursor`), detects `COLLSCAN`, `IXSCAN`, `FETCH`, in-memory `SORT`, and strictly verifies covered queries (`totalDocsExamined === 0`, no `FETCH`).
+- **Dashboard & Pipeline Optimizations (`backend/utils/database/dashboardQueryService.js`)**: Provides `.lean()`, `.select()`, cursor-based pagination, index-covered projection helpers (`{ _id: 0, ... }`), parallel dashboard summary aggregation (`Promise.all`), early `$match` + `$project` stages before `$group` (including `Feedback.getAverageRating`), projected `$lookup` sub-pipelines, and `{ isActive: 1, role: 1 }` index on `users`.
+- **Analysis Record**: Documented in `docs/04-Database-Architecture/Query_Optimization_Report.md`; live `executionStats` verification awaits DNS/network connectivity (`npm --prefix backend run db:analyze`).
+
 
 
 

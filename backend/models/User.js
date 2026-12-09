@@ -172,6 +172,7 @@ userSchema.index({ phone: 1 }, { sparse: true });
 userSchema.index({ aadhaar_hash: 1 }, { sparse: true, unique: true });
 userSchema.index({ employee_code: 1 }, { sparse: true, unique: true });
 userSchema.index({ role: 1, employment_status: 1 });
+userSchema.index({ isActive: 1, role: 1 });
 
 // ── Virtuals ──────────────────────────────────────────────────────────────────
 

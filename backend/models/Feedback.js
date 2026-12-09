@@ -265,6 +265,7 @@ feedbackSchema.statics.findByRating = function (rating, filter = {}) {
 feedbackSchema.statics.getAverageRating = async function (matchFilter = {}) {
   const results = await this.aggregate([
     { $match: matchFilter },
+    { $project: { _id: 0, rating: 1 } },
     {
       $group: {
         _id: null,
