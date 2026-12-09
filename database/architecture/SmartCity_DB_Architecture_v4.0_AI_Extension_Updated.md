@@ -1887,6 +1887,50 @@ Purpose: Append-only, immutable audit trail recording operator actions, accessed
 - **Indexes**: `{ operator: 1, timestamp: -1 }`, `{ action: 1, timestamp: -1 }`, `{ endpoint: 1, method: 1, timestamp: -1 }`, `{ timestamp: -1 }`, `{ ipAddress: 1, timestamp: -1 }`, `{ correlationId: 1 }` (`sparse: true`).
 - **Helpers**: `findByOperator()`, `findByAction()`, `findByEndpoint()`, `findByDateRange()`, `logEvent()`, `sanitizePayload()`, and `extractClientIp(req)`.
 
+## 24. Chatbot Session Schema Implementation (TASK-DB-012)
+
+### Collection: `chatbot_sessions` (`backend/models/ChatbotSession.js`)
+
+Purpose: Stores English/Malayalam citizen chatbot sessions, embedded turn-by-turn messages, AI token usage metrics, RAG document references, and server-calculated TTL expiration (`CHATBOT_SESSION_RETENTION_DAYS`, default `180` days / 6 months).
+
+```javascript
+{
+  _id: ObjectId,
+  sessionId: String,           // Required, unique, immutable server-generated identifier ("CHAT-<uuid>")
+  citizenId: ObjectId,         // Ref -> users (required unless isAnonymous === true)
+  isAnonymous: Boolean,        // Default: false
+  messages: [
+    {
+      role: Enum("user", "assistant", "system"),
+      queryMessage: String,    // Required for user role (English/Malayalam Unicode safe, sanitized)
+      aiResponse: String,      // Required for assistant role (English/Malayalam Unicode safe, sanitized)
+      timestamp: Date,
+      language: Enum("en", "ml"),
+      status: Enum("Pending", "Completed", "Failed"),
+      tokenUsage: { promptTokens: Number, completionTokens: Number, totalTokens: Number },
+      ragSources: [{ documentPath: String, documentName: String, pageNumber: Number, chunkId: String, retrievedAt: Date }]
+    }
+  ],
+  tokenUsage: { promptTokens: Number, completionTokens: Number, totalTokens: Number },
+  ragSources: [{ documentPath: String, documentName: String, pageNumber: Number, chunkId: String, retrievedAt: Date }],
+  language: Enum("en", "ml"),
+  channel: Enum("web", "mobile", "kiosk", "staff_portal", "api"),
+  status: Enum("active", "closed", "escalated", "expired"),
+  isActive: Boolean,
+  startedAt: Date,
+  lastActivityAt: Date,
+  expiresAt: Date,             // TTL target calculated on server
+  ticketId: ObjectId,          // Optional ref -> complaints
+  correlationId: String
+}
+```
+
+### TTL Retention, Indexes & Atomic Helpers
+
+- **TTL Index**: `{ expiresAt: 1 }` with `{ expireAfterSeconds: 0 }` applied at session level (not individual message timestamps), aligned with the six-month retention policy (`180` days default via `CHATBOT_SESSION_RETENTION_DAYS`). Application queries explicitly reject `expiresAt <= now`, `isActive: false`, and `status: 'expired'`.
+- **Indexes**: `{ sessionId: 1 }` (`unique: true`), `{ citizenId: 1 }`, `{ lastActivityAt: -1 }`, `{ expiresAt: 1 }` (`expireAfterSeconds: 0`), `{ citizenId: 1, lastActivityAt: -1 }`, `{ status: 1, lastActivityAt: -1 }`, `{ correlationId: 1 }` (`sparse: true`).
+- **Helpers**: `createSession()`, `findBySessionId()`, `findSessionsByCitizen()`, `findLatestSessionsByCitizen()`, `findActiveSessions()`, `appendUserMessage()`, `appendAssistantResponse()`, `isSessionExpired()`, `getChronologicalMessages()`, and `toCitizenSafeJSON()`.
+
 
 
 
