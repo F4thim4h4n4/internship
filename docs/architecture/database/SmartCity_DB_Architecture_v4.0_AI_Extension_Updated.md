@@ -1859,6 +1859,34 @@ Purpose: Stores system-generated notifications for citizens, municipal staff, de
 - Operational traceability indexes: `{ source_system: 1, createdAt: -1 }`, `{ event_type: 1, createdAt: -1 }`, `{ review_queue_id: 1 }` (sparse), `{ correlation_id: 1 }` (sparse).
 - Helpers: `findByUser()`, `findUnreadByUser()`, `countUnreadByUser()`, `markAsRead()`, `markAllAsRead()`, `findByType()`, and instance `markRead()` / `markUnread()`.
 
+## 23. Audit Log Schema Implementation (TASK-DB-011)
+
+### Collection: `audit_logs` (`backend/models/AuditLog.js`)
+
+Purpose: Append-only, immutable audit trail recording operator actions, accessed endpoints, HTTP methods, sanitized event payloads, validated client IP addresses, and optional user-agent/correlation metadata.
+
+```javascript
+{
+  _id: ObjectId,
+  operator: ObjectId,          // Ref -> users (required unless isSystemEvent === true)
+  isSystemEvent: Boolean,      // Default: false
+  action: String,              // Required, uppercase trimmed (/^[A-Z][A-Z0-9_]*$/)
+  endpoint: String,            // Required, trimmed route path starting with "/"
+  method: Enum("GET", "POST", "PUT", "PATCH", "DELETE"),
+  timestamp: Date,             // Required, default: Date.now (immutable)
+  eventPayload: Mixed,         // Auto-sanitized (redacts credentials, tokens, PII/biometrics, binary buffers)
+  ipAddress: String,           // Required, IPv4/IPv6 validated via net.isIP or "unknown"
+  userAgent: String,           // Optional, max 512 chars
+  correlationId: String        // Optional trace/request correlation identifier
+}
+```
+
+### Append-Only Immutability, Indexes & Query Helpers
+
+- **Immutability**: Schema configured with `timestamps: false`, `strict: true`, `immutable: true` on all paths, `pre('save')` rejecting `!this.isNew`, query middleware rejecting `updateOne`, `updateMany`, `findOneAndUpdate`, `replaceOne`, `findOneAndReplace`, `deleteOne`, `deleteMany`, `findOneAndDelete`, `findOneAndRemove`, and document `pre('deleteOne', { document: true, query: false })` blocking deletion.
+- **Indexes**: `{ operator: 1, timestamp: -1 }`, `{ action: 1, timestamp: -1 }`, `{ endpoint: 1, method: 1, timestamp: -1 }`, `{ timestamp: -1 }`, `{ ipAddress: 1, timestamp: -1 }`, `{ correlationId: 1 }` (`sparse: true`).
+- **Helpers**: `findByOperator()`, `findByAction()`, `findByEndpoint()`, `findByDateRange()`, `logEvent()`, `sanitizePayload()`, and `extractClientIp(req)`.
+
 
 
 
