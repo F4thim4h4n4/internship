@@ -1824,6 +1824,42 @@ Purpose: Records municipal staff punch-in and punch-out sessions, GPS coordinate
   - Shift-aware daily unique index: `{ employeeId: 1, attendanceDate: 1, shift_id: 1 }` (`idx_unique_employee_daily_shift_attendance`)
   - History & reporting indexes: `{ employeeId: 1, punchIn: -1 }`, `{ attendanceDate: 1 }`, `{ verificationType: 1, attendanceDate: -1 }`.
 
+## 22. System Notification Schema Implementation (TASK-DB-010)
+
+### Collection: `notifications` (`backend/models/Notification.js`)
+
+Purpose: Stores system-generated notifications for citizens, municipal staff, department officers, and administrators with read/unread tracking, filtering, and AI operational traceability.
+
+```javascript
+{
+  _id: ObjectId,
+  userId: ObjectId,          // Required ref -> users (all roles supported)
+  title: String,             // Required, trimmed (2–150 chars)
+  message: String,           // Required, trimmed (2–1000 chars)
+  isRead: Boolean,           // Required, default: false
+  readAt: Date,              // Default: null (synced when marked read/unread)
+  type: Enum("complaint_update", "complaint_assignment", "file_tracking", "attendance_alert", "ai_review", "feedback", "system"),
+  channel: Enum("in_app", "email", "sms", "push"),
+  relatedEntityType: Enum("Complaint", "ComplaintAssignment", "FileTracking", "Attendance", "Feedback", "User", "Department"),
+  relatedEntityId: ObjectId,
+  source_system: String,
+  event_type: String,
+  severity: Enum("info", "warning", "critical"),
+  review_queue_id: ObjectId,
+  ai_audit_log_id: ObjectId,
+  correlation_id: String,
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Indexes & Query Helpers
+
+- Unread & feed retrieval indexes: `{ userId: 1 }`, `{ isRead: 1 }`, `{ userId: 1, isRead: 1, createdAt: -1 }`, `{ userId: 1, type: 1, createdAt: -1 }`.
+- Operational traceability indexes: `{ source_system: 1, createdAt: -1 }`, `{ event_type: 1, createdAt: -1 }`, `{ review_queue_id: 1 }` (sparse), `{ correlation_id: 1 }` (sparse).
+- Helpers: `findByUser()`, `findUnreadByUser()`, `countUnreadByUser()`, `markAsRead()`, `markAllAsRead()`, `findByType()`, and instance `markRead()` / `markUnread()`.
+
+
 
 
 
